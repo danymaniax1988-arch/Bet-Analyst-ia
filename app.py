@@ -92,14 +92,13 @@ st.markdown("""
 VOCI_MENU = [
     "⚡ AUTO-PILOT (Tutto in 1 Clic)",
     "🎟️ Generatore Schedine (Alta %)",
-    "🧮 Calcolatore Cassa & Valore",
+    "🛠️ Costruttore Su Misura",
     "📊 Registro & Budget"
 ]
 
 if "pagina_idx" not in st.session_state:
     st.session_state["pagina_idx"] = 0
 
-# Barra di navigazione rapida sempre visibile in alto
 nav1, nav2, nav3, nav4 = st.columns(4)
 if nav1.button("⚡ AUTO-PILOT", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 0 else "secondary"):
     st.session_state["pagina_idx"] = 0
@@ -107,27 +106,21 @@ if nav1.button("⚡ AUTO-PILOT", use_container_width=True, type="primary" if st.
 if nav2.button("🎟️ Generatore Schedine", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 1 else "secondary"):
     st.session_state["pagina_idx"] = 1
     st.rerun()
-if nav3.button("🧮 Calcolatore Cassa", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 2 else "secondary"):
+if nav3.button("🛠️ Costruttore Su Misura", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 2 else "secondary"):
     st.session_state["pagina_idx"] = 2
     st.rerun()
 if nav4.button("📊 Registro & Budget", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 3 else "secondary"):
     st.session_state["pagina_idx"] = 3
     st.rerun()
 
-# Menu completo nella barra laterale sinistra
 st.sidebar.markdown("## 🎯 Pannello di Controllo")
-scelta_sidebar = st.sidebar.radio(
-    "Sezione:",
-    VOCI_MENU,
-    index=st.session_state["pagina_idx"]
-)
+scelta_sidebar = st.sidebar.radio("Sezione:", VOCI_MENU, index=st.session_state["pagina_idx"])
 if VOCI_MENU.index(scelta_sidebar) != st.session_state["pagina_idx"]:
     st.session_state["pagina_idx"] = VOCI_MENU.index(scelta_sidebar)
     st.rerun()
 
 st.sidebar.markdown("---")
 st.sidebar.link_button("📲 Apri Sito Betpassion", "https://betpassion.it", use_container_width=True)
-
 st.markdown("---")
 
 if st.session_state["pagina_idx"] == 0:
