@@ -1,76 +1,152 @@
 
 import streamlit as st
-import pandas as pd
-from registro import aggiungi_da_autopilot
 
-def mostra_modulo_nba():
-    st.subheader("🛠️ COSTRUTTORE & ANALIZZATORE SCHEDINA SU MISURA")
-    st.write("Seleziona tu a mano gli eventi tra quelli scansionati dall'**Auto-Pilot**: l'IA calcola in tempo reale la **Quota Totale**, l'**Affidabilità Combinata %** e la **Vincita Potenziale**.")
+st.set_page_config(
+    page_title="Bet Analyst IA - Privata",
+    page_icon="⚡",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-    pronostici = st.session_state.get("ultimi_pronostici", [])
-    if not pronostici:
-        st.warning("⚠️ Prima vai su **⚡ AUTO-PILOT** e premi **'AVVIA SCANSIONE'**, così avrai tutti gli eventi disponibili da selezionare!")
-        return
+# --- BLOCCO PASSWORD PRIVATA ---
+PASSWORD_SEGRETA = "1234"  # <-- Metti qui il tuo PIN personale se lo avevi cambiato
 
-    df = pd.DataFrame(pronostici).drop_duplicates(subset=["Partita", "Giocata IA Consigliata"])
-    df = df.sort_values(by="Probabilità IA %", ascending=False).reset_index(drop=True)
+if "autenticato" not in st.session_state:
+    st.session_state["autenticato"] = False
 
-    df["Etichetta"] = df.apply(
-        lambda r: f"{r['Sport']} | {r['Partita']} -> {r['Giocata IA Consigliata']} (Prob: {r['Probabilità IA %']}% | Quota: ~{r['Quota Bookmaker']})",
-        axis=1
-    )
-
-    selezionate = st.multiselect(
-        "🎯 Scegli le giocate da inserire nella tua bolletta personalizzata:",
-        options=df["Etichetta"].tolist(),
-        placeholder="Tocca qui per scegliere 2 o più partite..."
-    )
-
-    if not selezionate:
-        st.info("👆 Seleziona almeno 1 o 2 giocate dall'elenco qui sopra per analizzare la tua schedina personalizzata.")
-        return
-
-    df_scelte = df[df["Etichetta"].isin(selezionate)]
-
-    # Avviso se ci sono due giocate sulla stessa partita
-    if df_scelte["Partita"].nunique() < len(df_scelte):
-        st.warning("⚠️ Attenzione: hai selezionato più di un esito sulla stessa partita. Su alcuni bookmaker non sono cumulabili nella stessa multipla.")
-
-    q_totale = 1.0
-    prob_combinata = 1.0
-    for _, r in df_scelte.iterrows():
-        q_totale *= float(r["Quota Bookmaker"])
-        prob_combinata *= (float(r["Probabilità IA %"]) / 100.0)
-
-    st.markdown("---")
-    c1, c2 = st.columns([1, 2])
-    puntata = c1.number_input("💶 Importo che vuoi giocare (€):", min_value=1.0, max_value=5000.0, value=10.0, step=1.0)
-    vincita_pot = round(puntata * q_totale, 2)
-
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Quota Totale Multipla", f"~{q_totale:.2f}")
-    m2.metric("Affidabilità Combinata IA", f"{prob_combinata*100:.1f}%")
-    m3.metric("Vincita Potenziale (€)", f"{vincita_pot:.2f} €", f"+{vincita_pot - puntata:.2f} € netti")
-
-    if prob_combinata * 100 >= 45.0:
-        st.success("✅ **BOLLETTA EQUILIBRATA:** Buona tenuta matematica tra quota totale e probabilità reale stimata.")
-    elif prob_combinata * 100 >= 25.0:
-        st.info("⚖️ **BOLLETTA A RISCHIO MEDIO:** Quota interessante, mantieni una puntata prudente.")
-    else:
-        st.warning("🔥 **BOLLETTA AD ALTO RISCHIO (BOMBA):** Molti eventi combinati: consigliato giocarsi solo una piccola cifra di divertimento.")
-
-    st.markdown("### 📋 Riepilogo Eventi Scelti")
-    for _, r in df_scelte.iterrows():
-        with st.container(border=True):
-            st.markdown(f"**{r['Partita']}** ({r['Data']})\n* 🎯 **{r['Giocata IA Consigliata']}** — Quota: **~{r['Quota Bookmaker']}** | Probabilità IA: **{r['Probabilità IA %']}%**")
-            with st.expander("📋 Vedi Motivazione IA"):
-                st.write(r["Motivazione Tecnica IA"])
-
-    if st.button("💾 Salva questa Schedina nel Registro Storico", type="primary", use_container_width=True):
-        riepilogo_partite = " + ".join(df_scelte["Partita"].tolist())
-        riepilogo_giocate = " | ".join(df_scelte["Giocata IA Consigliata"].tolist())
-        ok = aggiungi_da_autopilot("🎟️ Multipla Su Misura", riepilogo_partite[:80], riepilogo_giocate[:120], round(q_totale, 2), puntata)
-        if ok:
-            st.success("✅ Schedina salvata nel Registro! Potrai aggiornarne l'esito dalla scheda Registro & Budget.")
+if not st.session_state["autenticato"]:
+    st.markdown("<h2 style='text-align:center; color:#FFB800;'>🔒 ACCESSO RISERVATO — BET ANALYST IA</h2>", unsafe_allow_html=True)
+    pwd = st.text_input("Inserisci il tuo PIN / Password personale:", type="password")
+    if st.button("Sblocca App", type="primary"):
+        if pwd == PASSWORD_SEGRETA:
+            st.session_state["autenticato"] = True
+            st.rerun()
         else:
-            st.warning("Questa schedina è già stata salvata oggi nel Registro.")
+            st.error("Password errata!")
+    st.stop()
+# -------------------------------
+
+from autopilot import mostra_autopilot
+from calcio import mostra_modulo_calcio
+from nba import mostra_modulo_nba
+from registro import mostra_registro
+
+st.markdown("""
+<style>
+    .stApp {
+        background-color: #050b18;
+        background-image: 
+            radial-gradient(circle at 15% 20%, rgba(0, 162, 255, 0.28) 0%, transparent 42%),
+            radial-gradient(circle at 85% 75%, rgba(230, 25, 25, 0.22) 0%, transparent 45%),
+            linear-gradient(125deg, transparent 46%, rgba(0, 212, 255, 0.16) 48%, rgba(255, 255, 255, 0.30) 48.5%, rgba(0, 140, 255, 0.14) 49%, transparent 51%),
+            linear-gradient(115deg, transparent 68%, rgba(0, 180, 255, 0.12) 70%, rgba(255, 255, 255, 0.20) 70.3%, transparent 72%),
+            radial-gradient(ellipse at top, #0c1f3d 0%, #040812 100%);
+        background-attachment: fixed;
+        color: #FFFFFF !important;
+    }
+    .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span, .stApp li, .stApp div {
+        color: #FFFFFF !important;
+    }
+    header[data-testid="stHeader"] {
+        background-color: transparent !important;
+    }
+    [data-testid="collapsedControl"] {
+        background-color: #112240 !important;
+        border: 1px solid #00D4FF !important;
+        border-radius: 8px !important;
+        color: #FFFFFF !important;
+    }
+    [data-testid="stAlert"], [data-testid="stAlertContainer"], div[role="alert"] {
+        background-color: #09172e !important;
+        border: 2px solid #00D4FF !important;
+        border-radius: 10px !important;
+    }
+    [data-testid="stAlert"] *, [data-testid="stAlertContainer"] *, div[role="alert"] * {
+        color: #FFFFFF !important;
+    }
+    .stButton > button {
+        background-color: #112240 !important;
+        color: #FFFFFF !important;
+        border: 1px solid #00A2FF !important;
+        border-radius: 8px !important;
+    }
+    .stButton > button[kind="primary"] {
+        background-color: #C8102E !important;
+        border: 1px solid #FFB800 !important;
+        font-weight: bold !important;
+    }
+    [data-baseweb="select"] > div, [data-baseweb="input"] > div, ul[role="listbox"] {
+        background-color: #0d1b33 !important;
+        color: #FFFFFF !important;
+        border-color: rgba(0, 162, 255, 0.45) !important;
+    }
+    [data-testid="stSidebar"] {
+        background-color: #071021 !important;
+        border-right: 1px solid rgba(0, 162, 255, 0.45);
+    }
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #0c1930 !important;
+        border: 1px solid rgba(0, 174, 255, 0.55) !important;
+        border-radius: 12px !important;
+    }
+    .banner-bp {
+        background: linear-gradient(90deg, #1a1d24 0%, #8b0000 50%, #1a1d24 100%);
+        padding: 18px;
+        border-radius: 12px;
+        border-left: 6px solid #E61919;
+        border-right: 6px solid #FFB800;
+        text-align: center;
+        margin-bottom: 15px;
+    }
+    .banner-bp h1 { color: #FFFFFF !important; margin: 0; font-size: 28px; }
+    .banner-bp p { color: #FFB800 !important; margin: 5px 0 0 0; font-weight: bold; }
+</style>
+
+<div class="banner-bp">
+    <h1>🔥 BET ANALYST IA — 100% AUTO-PILOT</h1>
+    <p>Analisi Autonoma Totale: Calcio Europeo, Arbitri Live, Marcatori & NBA Player Props</p>
+</div>
+""", unsafe_allow_html=True)
+
+VOCI_MENU = [
+    "⚡ AUTO-PILOT (Tutto in 1 Clic)",
+    "🎟️ Generatore Schedine (Alta %)",
+    "🛠️ Costruttore Su Misura",
+    "📊 Registro & Budget"
+]
+
+if "pagina_idx" not in st.session_state:
+    st.session_state["pagina_idx"] = 0
+
+nav1, nav2, nav3, nav4 = st.columns(4)
+if nav1.button("⚡ AUTO-PILOT", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 0 else "secondary"):
+    st.session_state["pagina_idx"] = 0
+    st.rerun()
+if nav2.button("🎟️ Generatore Schedine", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 1 else "secondary"):
+    st.session_state["pagina_idx"] = 1
+    st.rerun()
+if nav3.button("🛠️ Costruttore Su Misura", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 2 else "secondary"):
+    st.session_state["pagina_idx"] = 2
+    st.rerun()
+if nav4.button("📊 Registro & Budget", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 3 else "secondary"):
+    st.session_state["pagina_idx"] = 3
+    st.rerun()
+
+st.sidebar.markdown("## 🎯 Pannello di Controllo")
+scelta_sidebar = st.sidebar.radio("Sezione:", VOCI_MENU, index=st.session_state["pagina_idx"])
+if VOCI_MENU.index(scelta_sidebar) != st.session_state["pagina_idx"]:
+    st.session_state["pagina_idx"] = VOCI_MENU.index(scelta_sidebar)
+    st.rerun()
+
+st.sidebar.markdown("---")
+st.sidebar.link_button("📲 Apri Sito Betpassion", "https://betpassion.it", use_container_width=True)
+st.markdown("---")
+
+if st.session_state["pagina_idx"] == 0:
+    mostra_autopilot()
+elif st.session_state["pagina_idx"] == 1:
+    mostra_modulo_calcio()
+elif st.session_state["pagina_idx"] == 2:
+    mostra_modulo_nba()
+else:
+    mostra_registro()
