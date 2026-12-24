@@ -1,30 +1,16 @@
 
 import streamlit as st
-
-st.set_page_config(page_title="Bet Analyst IA - Privata", page_icon="⚡", layout="wide")
-
-# --- BLOCCO PASSWORD PRIVATA ---
-PASSWORD_SEGRETA = "1234"  # <-- Cambia "1234" con il tuo PIN o password personale
-
-if "autenticato" not in st.session_state:
-    st.session_state["autenticato"] = False
-
-if not st.session_state["autenticato"]:
-    st.markdown("<h2 style='text-align:center; color:#FFB800;'>🔒 ACCESSO RISERVATO — BET ANALYST IA</h2>", unsafe_allow_html=True)
-    pwd = st.text_input("Inserisci il tuo PIN / Password personale:", type="password")
-    if st.button("Sblocca App", type="primary"):
-        if pwd == PASSWORD_SEGRETA:
-            st.session_state["autenticato"] = True
-            st.rerun()
-        else:
-            st.error("Password errata!")
-    st.stop()
-# -------------------------------
-
 from autopilot import mostra_autopilot
 from calcio import mostra_modulo_calcio
 from nba import mostra_modulo_nba
 from registro import mostra_registro
+
+st.set_page_config(
+    page_title="Bet Analyst IA - Auto-Pilot & Analisi",
+    page_icon="⚡",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
 st.markdown("""
 <style>
@@ -40,6 +26,15 @@ st.markdown("""
         color: #FFFFFF !important;
     }
     .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span, .stApp li, .stApp div {
+        color: #FFFFFF !important;
+    }
+    header[data-testid="stHeader"] {
+        background-color: transparent !important;
+    }
+    [data-testid="collapsedControl"] {
+        background-color: #112240 !important;
+        border: 1px solid #00D4FF !important;
+        border-radius: 8px !important;
         color: #FFFFFF !important;
     }
     [data-testid="stAlert"], [data-testid="stAlertContainer"], div[role="alert"] {
@@ -82,7 +77,7 @@ st.markdown("""
         border-left: 6px solid #E61919;
         border-right: 6px solid #FFB800;
         text-align: center;
-        margin-bottom: 20px;
+        margin-bottom: 15px;
     }
     .banner-bp h1 { color: #FFFFFF !important; margin: 0; font-size: 28px; }
     .banner-bp p { color: #FFB800 !important; margin: 5px 0 0 0; font-weight: bold; }
@@ -94,21 +89,52 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-st.sidebar.markdown("## 🎯 Pannello di Controllo")
-sezione = st.sidebar.radio("Sezione:", [
+VOCI_MENU = [
     "⚡ AUTO-PILOT (Tutto in 1 Clic)",
-    "⚽ Calcio (Approfondimento & Coppe)",
-    "🏀 NBA (Approfondimento & Giocatori)",
+    "🎟️ Generatore Schedine (Alta %)",
+    "🧮 Calcolatore Cassa & Valore",
     "📊 Registro & Budget"
-])
+]
+
+if "pagina_idx" not in st.session_state:
+    st.session_state["pagina_idx"] = 0
+
+# Barra di navigazione rapida sempre visibile in alto
+nav1, nav2, nav3, nav4 = st.columns(4)
+if nav1.button("⚡ AUTO-PILOT", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 0 else "secondary"):
+    st.session_state["pagina_idx"] = 0
+    st.rerun()
+if nav2.button("🎟️ Generatore Schedine", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 1 else "secondary"):
+    st.session_state["pagina_idx"] = 1
+    st.rerun()
+if nav3.button("🧮 Calcolatore Cassa", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 2 else "secondary"):
+    st.session_state["pagina_idx"] = 2
+    st.rerun()
+if nav4.button("📊 Registro & Budget", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 3 else "secondary"):
+    st.session_state["pagina_idx"] = 3
+    st.rerun()
+
+# Menu completo nella barra laterale sinistra
+st.sidebar.markdown("## 🎯 Pannello di Controllo")
+scelta_sidebar = st.sidebar.radio(
+    "Sezione:",
+    VOCI_MENU,
+    index=st.session_state["pagina_idx"]
+)
+if VOCI_MENU.index(scelta_sidebar) != st.session_state["pagina_idx"]:
+    st.session_state["pagina_idx"] = VOCI_MENU.index(scelta_sidebar)
+    st.rerun()
+
 st.sidebar.markdown("---")
 st.sidebar.link_button("📲 Apri Sito Betpassion", "https://betpassion.it", use_container_width=True)
 
-if "AUTO-PILOT" in sezione:
+st.markdown("---")
+
+if st.session_state["pagina_idx"] == 0:
     mostra_autopilot()
-elif "Calcio" in sezione:
+elif st.session_state["pagina_idx"] == 1:
     mostra_modulo_calcio()
-elif "NBA" in sezione:
+elif st.session_state["pagina_idx"] == 2:
     mostra_modulo_nba()
 else:
     mostra_registro()
