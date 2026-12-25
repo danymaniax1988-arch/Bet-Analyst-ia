@@ -1,6 +1,6 @@
 streamlit
 pandas
 numpy
-requests
+requests.txt.
 scipy
 nba_api
