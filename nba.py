@@ -11,8 +11,9 @@ def mostra_modulo_nba():
         st.warning("⚠️ Prima vai su **⚡ AUTO-PILOT** e premi **'AVVIA SCANSIONE'**, così avrai il pool aggiornato di oggi!")
         return
 
-    df = pd.DataFrame(pronostici).drop_duplicates(subset=["Partita"])
-    df = df.sort_values(by="Probabilità IA %", ascending=False).reset_index(drop=True)
+    df = pd.DataFrame(pronostici)
+    df["ChiaveUnica"] = df["Partita"] + " | " + df["Giocata IA Consigliata"]
+    df = df.drop_duplicates(subset=["ChiaveUnica"]).sort_values(by="Probabilità IA %", ascending=False).reset_index(drop=True)
 
     df["Etichetta"] = df.apply(
         lambda r: f"{r['Sport']} | {r['Partita']} -> {r['Giocata IA Consigliata']} (Prob: {r['Probabilità IA %']}% | Quota: ~{r['Quota Bookmaker']})",
@@ -71,4 +72,3 @@ def mostra_modulo_nba():
             with st.container(border=True):
                 st.markdown(f"**{r['Sport']}** | {r['Data']} — **{r['Partita']}**\n* 🎯 **{r['Giocata IA Consigliata']}** | Quota: **~{r['Quota Bookmaker']}** | Probabilità IA: **{r['Probabilità IA %']}%**")
                 st.caption(r["Motivazione Tecnica IA"])
-
