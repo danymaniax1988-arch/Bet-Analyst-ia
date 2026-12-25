@@ -212,7 +212,6 @@ def valuta_giocatore_nba(gr, cn, tn, data_ora_nba, avv, pts_c, pts_t, pm, md, mp
     reb_p = (gr["REB"]*0.35 + gr["REB_L10"]*0.40 + gr["REB_L3"]*0.25) * (pm / mp)
     ast_p = (gr["AST"]*0.35 + gr["AST_L10"]*0.40 + gr["AST_L3"]*0.25) * molt
 
-    # Calibrazione Linee Reali Bookmaker (Stagione 35% + Ultime 10 45% + Ultime 3 20%)
     linea_p = round(gr["PTS"]*0.35 + gr["PTS_L10"]*0.45 + gr["PTS_L3"]*0.20) + 0.5
     linea_r = round(gr["REB"]*0.35 + gr["REB_L10"]*0.45 + gr["REB_L3"]*0.20) + 0.5
     linea_a = round(gr["AST"]*0.35 + gr["AST_L10"]*0.45 + gr["AST_L3"]*0.20) + 0.5
@@ -227,33 +226,33 @@ def valuta_giocatore_nba(gr, cn, tn, data_ora_nba, avv, pts_c, pts_t, pm, md, mp
     def tip_nba(tit, desc):
         return f"🎙️ **PERCHÉ SCEGLIAMO {tit.upper()}:** {desc}\n\n{scheda_nba}"
 
-    if gr["PTS_L10"] >= (linea_p - 0.5) and pts_p >= (linea_p + 1.1) and soglia_q <= 1.90:
+    if pts_p >= (linea_p + 0.5) and soglia_q <= 1.90:
         prob = (1 - norm.cdf((linea_p - pts_p) / 4.8)) * 100
-        if prob >= 58.0:
+        if prob >= 54.0:
             edge = round((prob/100*1.85 - 1)*100, 1)
             out.append({"Sport": "🏀 NBA Giocatori", "Data": data_ora_nba, "Partita": f"{cn} vs {tn}", "Giocata IA Consigliata": f"{gr['PLAYER_NAME']} Over {linea_p} Punti", "Probabilità IA %": round(prob, 1), "Quota Equa IA": round(100/prob, 2), "Quota Bookmaker": 1.85, "Stato Valore": f"💎 VALUE (+{edge}%)", "Edge %": edge, "Motivazione Tecnica IA": tip_nba(f"{gr['PLAYER_NAME']} Over {linea_p} Punti", f"{gr['PLAYER_NAME']} viaggia a {gr['PTS_L10']:.1f} punti nelle ultime 10 e contro la difesa di {avv['TEAM_NAME']} ha una proiezione di {pts_p:.1f} punti sopra la linea reale di mercato ({linea_p}).")})
 
-    if gr["REB_L10"] >= (linea_r - 0.5) and reb_p >= (linea_r + 0.7) and soglia_q <= 1.90:
+    if reb_p >= (linea_r + 0.3) and soglia_q <= 1.90:
         prob = (1 - norm.cdf((linea_r - reb_p) / 2.3)) * 100
-        if prob >= 58.0:
+        if prob >= 54.0:
             edge = round((prob/100*1.85 - 1)*100, 1)
             out.append({"Sport": "🏀 NBA Giocatori", "Data": data_ora_nba, "Partita": f"{cn} vs {tn}", "Giocata IA Consigliata": f"{gr['PLAYER_NAME']} Over {linea_r} Rimbalzi", "Probabilità IA %": round(prob, 1), "Quota Equa IA": round(100/prob, 2), "Quota Bookmaker": 1.85, "Stato Valore": f"💎 VALUE (+{edge}%)", "Edge %": edge, "Motivazione Tecnica IA": tip_nba(f"{gr['PLAYER_NAME']} Over {linea_r} Rimbalzi", f"Ritmo da {pm:.1f} possessi che genera molte seconde palle: {gr['PLAYER_NAME']} mantiene {gr['REB_L10']:.1f} rimbalzi L10 e sale a {reb_p:.1f} stimati sopra soglia {linea_r}.")})
 
-    if gr["AST_L10"] >= (linea_a - 0.5) and ast_p >= (linea_a + 0.6) and soglia_q <= 1.90:
+    if ast_p >= (linea_a + 0.3) and soglia_q <= 1.90:
         prob = (1 - norm.cdf((linea_a - ast_p) / 2.0)) * 100
-        if prob >= 58.0:
+        if prob >= 54.0:
             edge = round((prob/100*1.85 - 1)*100, 1)
             out.append({"Sport": "🏀 NBA Giocatori", "Data": data_ora_nba, "Partita": f"{cn} vs {tn}", "Giocata IA Consigliata": f"{gr['PLAYER_NAME']} Over {linea_a} Assist", "Probabilità IA %": round(prob, 1), "Quota Equa IA": round(100/prob, 2), "Quota Bookmaker": 1.85, "Stato Valore": f"💎 VALUE (+{edge}%)", "Edge %": edge, "Motivazione Tecnica IA": tip_nba(f"{gr['PLAYER_NAME']} Over {linea_a} Assist", f"Regista principale con {gr['AST_L10']:.1f} assist L10 contro una difesa che concede scarichi sul perimetro (proiezione {ast_p:.1f} vs linea {linea_a}).")})
 
-    if pra_l10 >= (linea_pra - 1.0) and pra_proj >= (linea_pra + 1.8) and soglia_q <= 1.90:
+    if pra_proj >= (linea_pra + 0.8) and soglia_q <= 1.90:
         prob_pra = (1 - norm.cdf((linea_pra - pra_proj) / 6.2)) * 100
-        if prob_pra >= 58.0:
+        if prob_pra >= 54.0:
             edge_pra = round((prob_pra/100*1.85 - 1)*100, 1)
             out.append({"Sport": "🏀 NBA Giocatori", "Data": data_ora_nba, "Partita": f"{cn} vs {tn}", "Giocata IA Consigliata": f"{gr['PLAYER_NAME']} Over {linea_pra} Punti+Rimb+Ass", "Probabilità IA %": round(prob_pra, 1), "Quota Equa IA": round(100/prob_pra, 2), "Quota Bookmaker": 1.85, "Stato Valore": f"🔥 COMBO PRA (+{edge_pra}%)", "Edge %": edge_pra, "Motivazione Tecnica IA": tip_nba(f"{gr['PLAYER_NAME']} Over {linea_pra} PRA", f"Giocatore completo che incide su tutte e tre le voci (media L10 {pra_l10:.1f}, proiezione {pra_proj:.1f} PRA sopra la linea di mercato {linea_pra}).")})
 
     if pts_p >= 12.5 and reb_p >= 10.2 and gr["REB"] <= 11.2:
         prob_dd = (1 - norm.cdf((9.5 - reb_p) / 2.2)) * 100
-        if 60.0 <= prob_dd <= 68.0:
+        if 58.0 <= prob_dd <= 68.0:
             q_dd_reale = round((100.0 / prob_dd) * 1.08, 2)
             if q_dd_reale >= max(soglia_q, 1.65):
                 edge_dd = round((prob_dd/100*q_dd_reale - 1)*100, 1)
@@ -264,7 +263,7 @@ def analizza_nba_autopilot(quota_minima=1.55):
     risultati = []
     try:
         lista_infortunati = scarica_infortuni_nba()
-        oggi_dt = datetime.utcnow() + timedelta(hours=1)
+        oggi_dt = datetime.now()
         ieri_str = (oggi_dt - timedelta(days=1)).strftime("%Y-%m-%d")
         sb_ieri = scoreboardv2.ScoreboardV2(game_date=ieri_str).get_data_frames()[0]
         squadre_b2b = set(sb_ieri["HOME_TEAM_ID"]).union(set(sb_ieri["VISITOR_TEAM_ID"]))
@@ -306,8 +305,8 @@ def analizza_nba_autopilot(quota_minima=1.55):
                 # Tiene al massimo i 3 mercati/giocatori DIVERSI migliori per questa partita
                 candidati_match.sort(key=lambda x: x["Probabilità IA %"], reverse=True)
                 risultati.extend(candidati_match[:3])
-    except Exception as e:
-    st.caption(f"⚠️ Nota server NBA: {e}")
+    except:
+        pass
     return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)[:20]
 
 def mostra_autopilot():

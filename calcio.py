@@ -4,65 +4,67 @@ import pandas as pd
 from itertools import combinations
 from registro import aggiungi_da_autopilot
 
-def scegli_migliore_schedina(df_disponibili, n_eventi, quota_target, tol_quota):
-    if len(df_disponibili) < n_eventi:
+def scegli_schedina_flessibile(df_disponibili, lista_n_eventi, q_min, q_max, q_ideale):
+    if df_disponibili.empty:
         return None
-    pool = df_disponibili.head(12).to_dict("records")
+    pool = df_disponibili.head(14).to_dict("records")
     miglior_combo = None
     miglior_punteggio = -999.0
 
-    for combo in combinations(pool, n_eventi):
-        q_tot = 1.0
-        prob_tot = 1.0
-        for r in combo:
-            q_tot *= float(r["Quota Bookmaker"])
-            prob_tot *= (float(r["Probabilità IA %"]) / 100.0)
-        dist = abs(q_tot - quota_target)
-        if dist <= tol_quota:
-            # Premia la massima probabilita reale restando vicino alla quota target
-            punteggio = (prob_tot * 100.0) - (dist * 4.0)
-            if punteggio > miglior_punteggio:
-                miglior_punteggio = punteggio
-                miglior_combo = combo
+    for n_ev in lista_n_eventi:
+        if len(pool) < n_ev:
+            continue
+        for combo in combinations(pool, n_ev):
+            q_tot = 1.0
+            prob_tot = 1.0
+            for r in combo:
+                q_tot *= float(r["Quota Bookmaker"])
+                prob_tot *= (float(r["Probabilità IA %"]) / 100.0)
+            if q_min <= q_tot <= q_max:
+                dist = abs(q_tot - q_ideale)
+                punteggio = (prob_tot * 100.0) - (dist * 1.2)
+                if punteggio > miglior_punteggio:
+                    miglior_punteggio = punteggio
+                    miglior_combo = combo
     return miglior_combo
 
 def renderizza_schedine_ufficiali(df_sport, etichetta_sport):
-    if len(df_sport) < 2:
-        st.info(f"Oggi ci sono poche partite affidabili di **{etichetta_sport}**: l'IA preferisce non forzare bollette rischiose.")
+    if df_sport.empty:
+        st.info(f"Nessun pronostico disponibile per **{etichetta_sport}** al momento.")
         return
 
     schedine_ufficiali = [
-        ("🛡️ RADDOPPIO DEL GIORNO (~2.00)", 2, 2.00, 0.55, "success"),
-        ("🎯 TRIPLA DEL GIORNO (~3.00)", 3, 3.00, 0.85, "success"),
-        ("🃏 POKER DEL GIORNO (~4.75)", 4, 4.75, 1.30, "info"),
-        ("🚀 BOMBA DEL GIORNO (Quota Alta)", 4, 9.00, 6.00, "warning")
+        ("🛡️ RADDOPPIO DEL GIORNO (1.80 - 2.35)", [1, 2], 1.80, 2.35, 2.05, "success"),
+        ("🎯 TRIPLA DEL GIORNO (2.80 - 3.60)", [2, 3], 2.80, 3.60, 3.10, "success"),
+        ("🃏 POKER DEL GIORNO (4.60 - 6.50)", [3, 4], 4.60, 6.50, 5.50, "info"),
+        ("🚀 BOMBETTA DEL GIORNO (~10.00+)", [4, 5, 6], 8.50, 999.0, 10.50, "warning")
     ]
 
-    partite_usate = set()
+    giocate_gia_usate = set()
     cols = st.columns(2)
     almeno_una = False
 
-    for idx, (titolo, n_ev, target, tol, stile) in enumerate(schedine_ufficiali):
+    for idx, (titolo, lista_n, q_min, q_max, q_ideale, stile) in enumerate(schedine_ufficiali):
         with cols[idx % 2]:
             with st.container(border=True):
                 st.markdown(f"### {titolo}")
-                df_libere = df_sport[~df_sport["Partita"].isin(partite_usate)]
-                combo = scegli_migliore_schedina(df_libere, n_ev, target, tol)
+                df_libere = df_sport[~df_sport["ChiaveUnica"].isin(giocate_gia_usate)]
+                combo = scegli_schedina_flessibile(df_libere, lista_n, q_min, q_max, q_ideale)
                 if not combo:
-                    st.caption(f"⏸️ Non ci sono abbastanza partite diverse con quota adatta per comporre **{titolo}** senza forzare.")
+                    st.caption(f"⏸️ Nessuna combinazione libera adatta per **{titolo}** senza ripetere pronostici già usati.")
                     continue
 
                 almeno_una = True
                 q_tot, prob_tot = 1.0, 1.0
                 for r in combo:
-                    partite_usate.add(r["Partita"])
+                    giocate_gia_usate.add(r["ChiaveUnica"])
                     q_tot *= float(r["Quota Bookmaker"])
                     prob_tot *= (float(r["Probabilità IA %"]) / 100.0)
                     st.markdown(f"**{r['Partita']}** *({r['Data']})*\n* 🎯 **{r['Giocata IA Consigliata']}**\n* 📊 Prob. IA: **{r['Probabilità IA %']}%** | Quota: **~{r['Quota Bookmaker']}**")
                     with st.expander("🎙️ Perché l'IA l'ha scelta"):
                         st.write(r["Motivazione Tecnica IA"])
 
-                riepilogo = f"**Quota Totale: ~{q_tot:.2f}** | Probabilità Combinata IA: **{prob_tot*100:.1f}%**"
+                riepilogo = f"**Quota Totale ({len(combo)} eventi): ~{q_tot:.2f}** | Probabilità Combinata IA: **{prob_tot*100:.1f}%**"
                 if stile == "success":
                     st.success(riepilogo)
                 elif stile == "info":
@@ -79,19 +81,20 @@ def renderizza_schedine_ufficiali(df_sport, etichetta_sport):
                         st.warning("Già salvata oggi nel Registro!")
 
     if not almeno_una:
-        st.info("Giornata con palinsesto ridotto: controlla le singole migliori nell'Auto-Pilot o nel Costruttore Su Misura.")
+        st.info("Giornata con palinsesto ridotto: consulta le singole migliori nell'Auto-Pilot o nel Costruttore Su Misura.")
 
 def mostra_modulo_calcio():
     st.subheader("🎟️ SCHEDINE UFFICIALI DEL GIORNO (Consigliate dall'IA)")
-    st.write("L'IA assembla in autonomia le sue **4 bollette ufficiali del giorno** (senza mai ripetere una partita e senza forzare se il palinsesto è povero).")
+    st.write("Bollette flessibili (**Raddoppio**, **Tripla**, **Poker**, **Bombetta**) costruite **senza mai ripetere lo stesso pronostico**.")
 
     pronostici = st.session_state.get("ultimi_pronostici", [])
     if not pronostici:
         st.warning("⚠️ Prima vai su **⚡ AUTO-PILOT** e premi **'AVVIA SCANSIONE'**, così l'IA analizzerà le partite di oggi!")
         return
 
-    df = pd.DataFrame(pronostici).drop_duplicates(subset=["Partita"])
-    df = df.sort_values(by="Probabilità IA %", ascending=False)
+    df = pd.DataFrame(pronostici)
+    df["ChiaveUnica"] = df["Partita"] + " | " + df["Giocata IA Consigliata"]
+    df = df.drop_duplicates(subset=["ChiaveUnica"]).sort_values(by="Probabilità IA %", ascending=False)
 
     tab_calcio, tab_nba = st.tabs(["⚽ SCHEDINE CALCIO DEL GIORNO", "🏀 SCHEDINE NBA DELLA NOTTE"])
 
