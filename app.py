@@ -1,4 +1,3 @@
-
 import streamlit as st
 from autopilot import mostra_autopilot
 from calcio import mostra_modulo_calcio
