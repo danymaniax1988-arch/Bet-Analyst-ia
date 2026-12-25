@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 from itertools import combinations
@@ -89,19 +88,27 @@ def mostra_modulo_calcio():
 
     pronostici = st.session_state.get("ultimi_pronostici", [])
     if not pronostici:
-        st.warning("⚠️ Prima vai su **⚡ AUTO-PILOT** e premi **'AVVIA SCANSIONE'**, così l'IA analizzerà le partite di oggi!")
+        st.warning("⚠️ Nessun pronostico disponibile al momento.")
         return
 
     df = pd.DataFrame(pronostici)
     df["ChiaveUnica"] = df["Partita"] + " | " + df["Giocata IA Consigliata"]
     df = df.drop_duplicates(subset=["ChiaveUnica"]).sort_values(by="Probabilità IA %", ascending=False)
 
-    tab_calcio, tab_nba = st.tabs(["⚽ SCHEDINE CALCIO DEL GIORNO", "🏀 SCHEDINE NBA DELLA NOTTE"])
+    tab_calcio, tab_nba, tab_tennis = st.tabs([
+        "⚽ SCHEDINE CALCIO DEL GIORNO",
+        "🏀 SCHEDINE NBA DELLA NOTTE",
+        "🎾 SCHEDINE TENNIS ATP/WTA"
+    ])
 
     with tab_calcio:
-        df_c = df[~df["Sport"].str.contains("NBA")]
+        df_c = df[~df["Sport"].str.contains("NBA|Tennis")]
         renderizza_schedine_ufficiali(df_c, "Calcio")
 
     with tab_nba:
         df_n = df[df["Sport"].str.contains("NBA")]
         renderizza_schedine_ufficiali(df_n, "NBA")
+
+    with tab_tennis:
+        df_t = df[df["Sport"].str.contains("Tennis")]
+        renderizza_schedine_ufficiali(df_t, "Tennis")
