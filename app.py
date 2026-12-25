@@ -1,19 +1,33 @@
+
 import streamlit as st
+import os
+import base64
 from autopilot import mostra_autopilot
 from calcio import mostra_modulo_calcio
 from nba import mostra_modulo_nba
 from registro import mostra_registro
 
+icona_pagina = "logo.png" if os.path.exists("logo.png") else "⚡"
+
 st.set_page_config(
     page_title="Bet Analyst IA - Auto-Pilot & Analisi",
-    page_icon="⚡",
+    page_icon=icona_pagina,
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-st.markdown("""
+def get_logo_base64(path):
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode()
+    return None
+
+logo_b64 = get_logo_base64("logo.png")
+img_html = f'<img src="data:image/png;base64,{logo_b64}" style="height:82px; border-radius:12px; border:2px solid #00D4FF; box-shadow: 0 0 18px rgba(0,212,255,0.6); margin-bottom:8px;"><br>' if logo_b64 else ""
+
+st.markdown(f"""
 <style>
-    .stApp {
+    .stApp {{
         background-color: #050b18;
         background-image: 
             radial-gradient(circle at 15% 20%, rgba(0, 162, 255, 0.28) 0%, transparent 42%),
@@ -23,66 +37,67 @@ st.markdown("""
             radial-gradient(ellipse at top, #0c1f3d 0%, #040812 100%);
         background-attachment: fixed;
         color: #FFFFFF !important;
-    }
-    .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span, .stApp li, .stApp div {
+    }}
+    .stApp h1, .stApp h2, .stApp h3, .stApp p, .stApp label, .stApp span, .stApp li, .stApp div {{
         color: #FFFFFF !important;
-    }
-    header[data-testid="stHeader"] {
+    }}
+    header[data-testid="stHeader"] {{
         background-color: transparent !important;
-    }
-    [data-testid="collapsedControl"] {
+    }}
+    [data-testid="collapsedControl"] {{
         background-color: #112240 !important;
         border: 1px solid #00D4FF !important;
         border-radius: 8px !important;
         color: #FFFFFF !important;
-    }
-    [data-testid="stAlert"], [data-testid="stAlertContainer"], div[role="alert"] {
+    }}
+    [data-testid="stAlert"], [data-testid="stAlertContainer"], div[role="alert"] {{
         background-color: #09172e !important;
         border: 2px solid #00D4FF !important;
         border-radius: 10px !important;
-    }
-    [data-testid="stAlert"] *, [data-testid="stAlertContainer"] *, div[role="alert"] * {
+    }}
+    [data-testid="stAlert"] *, [data-testid="stAlertContainer"] *, div[role="alert"] * {{
         color: #FFFFFF !important;
-    }
-    .stButton > button {
+    }}
+    .stButton > button {{
         background-color: #112240 !important;
         color: #FFFFFF !important;
         border: 1px solid #00A2FF !important;
         border-radius: 8px !important;
-    }
-    .stButton > button[kind="primary"] {
+    }}
+    .stButton > button[kind="primary"] {{
         background-color: #C8102E !important;
         border: 1px solid #FFB800 !important;
         font-weight: bold !important;
-    }
-    [data-baseweb="select"] > div, [data-baseweb="input"] > div, ul[role="listbox"] {
+    }}
+    [data-baseweb="select"] > div, [data-baseweb="input"] > div, ul[role="listbox"] {{
         background-color: #0d1b33 !important;
         color: #FFFFFF !important;
         border-color: rgba(0, 162, 255, 0.45) !important;
-    }
-    [data-testid="stSidebar"] {
+    }}
+    [data-testid="stSidebar"] {{
         background-color: #071021 !important;
         border-right: 1px solid rgba(0, 162, 255, 0.45);
-    }
-    [data-testid="stVerticalBlockBorderWrapper"] {
+    }}
+    [data-testid="stVerticalBlockBorderWrapper"] {{
         background-color: #0c1930 !important;
         border: 1px solid rgba(0, 174, 255, 0.55) !important;
         border-radius: 12px !important;
-    }
-    .banner-bp {
-        background: linear-gradient(90deg, #1a1d24 0%, #8b0000 50%, #1a1d24 100%);
+    }}
+    .banner-bp {{
+        background: linear-gradient(90deg, #071936 0%, #1a1d24 35%, #8b0000 70%, #1a1d24 100%);
         padding: 18px;
         border-radius: 12px;
-        border-left: 6px solid #E61919;
-        border-right: 6px solid #FFB800;
+        border-left: 6px solid #00D4FF;
+        border-right: 6px solid #FF5500;
         text-align: center;
         margin-bottom: 15px;
-    }
-    .banner-bp h1 { color: #FFFFFF !important; margin: 0; font-size: 28px; }
-    .banner-bp p { color: #FFB800 !important; margin: 5px 0 0 0; font-weight: bold; }
+    }}
+    .banner-bp h1 {{ color: #FFFFFF !important; margin: 0; font-size: 28px; }}
+    .banner-bp p {{ color: #FFB800 !important; margin: 5px 0 0 0; font-weight: bold; }}
 </style>
 
 <div class="banner-bp">
+    {img_html}
     <h1>🔥 BET ANALYST IA — 100% AUTO-PILOT</h1>
     <p>Analisi Autonoma Totale: Calcio Europeo, Arbitri Live, Marcatori & NBA Player Props</p>
 </div>
@@ -113,6 +128,8 @@ if nav4.button("📊 Registro & Budget", use_container_width=True, type="primary
     st.rerun()
 
 st.sidebar.markdown("## 🎯 Pannello di Controllo")
+if os.path.exists("logo.png"):
+    st.sidebar.image("logo.png", use_container_width=True)
 scelta_sidebar = st.sidebar.radio("Sezione:", VOCI_MENU, index=st.session_state["pagina_idx"])
 if VOCI_MENU.index(scelta_sidebar) != st.session_state["pagina_idx"]:
     st.session_state["pagina_idx"] = VOCI_MENU.index(scelta_sidebar)
