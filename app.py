@@ -1,8 +1,10 @@
 import streamlit as st
+import pandas as pd
 import os
 import base64
+import random
 from datetime import datetime, timedelta
-from autopilot import mostra_autopilot
+from autopilot import mostra_autopilot, _esegui_scansione
 from calcio import mostra_modulo_calcio
 from nba import mostra_modulo_nba
 from registro import mostra_registro
@@ -121,6 +123,47 @@ st.markdown("""
 <div class="fulmine-sx"></div>
 <div class="fulmine-dx"></div>
 """, unsafe_allow_html=True)
+NOMI_PAGINE = [
+    "⚡ Auto-Pilot",
+    "🎟️ Generatore Schedine",
+    "🛠️ Costruttore Su Misura",
+    "🎲 Random Bet IA",
+    "⚽ Analisi Calcio",
+    "🏀 Analisi NBA",
+    "📒 Registro Storico",
+]
+
+if "pagina_idx" not in st.session_state:
+    st.session_state["pagina_idx"] = 0
+
+if "ultimi_pronostici" not in st.session_state:
+    with st.spinner("Caricamento istantaneo palinsesto Calcio, NBA & Tennis..."):
+        _esegui_scansione(1.42)
+
+with st.sidebar:
+    if img_html:
+        st.markdown(f"<div style='text-align:center;'>{img_html}</div>", unsafe_allow_html=True)
+    st.markdown("### 🧭 Navigazione")
+    scelta = st.radio(
+        "Seleziona sezione:",
+        NOMI_PAGINE,
+        index=st.session_state["pagina_idx"],
+        label_visibility="collapsed",
+    )
+    st.session_state["pagina_idx"] = NOMI_PAGINE.index(scelta)
+
+    st.divider()
+    st.markdown("### 🎰 Random Bet IA")
+    if st.button("🎲 Pesca 1 Pronostico", use_container_width=True):
+        pool = st.session_state.get("ultimi_pronostici", [])
+        if pool:
+            st.session_state["random_bet"] = random.choice(pool)
+        else:
+            st.warning("Nessun pronostico in memoria al momento.")
+    if "random_bet" in st.session_state:
+        rb = st.session_state["random_bet"]
+        st.info(f"**{rb['Partita']}**\n\n{rb['Giocata IA Consigliata']} (@{rb['Quota Bookmaker']})")
+
 st.html(f"""
 <div style="background: linear-gradient(90deg, #3b0000 0%, #b30000 30%, #e01b1b 50%, #b30000 70%, #3b0000 100%); padding: 22px 18px; border-radius: 14px; border: 2px solid #FFB800; box-shadow: 0 8px 30px rgba(224, 27, 27, 0.55); text-align: center; margin-bottom: 16px;">
     {img_html}
@@ -138,6 +181,10 @@ VOCI_MENU = [
 
 if "pagina_idx" not in st.session_state:
     st.session_state["pagina_idx"] = 0
+
+if "ultimi_pronostici" not in st.session_state:
+    with st.spinner("Caricamento istantaneo palinsesto Calcio, NBA & Tennis..."):
+        _esegui_scansione(1.42)
 
 nav1, nav2, nav3, nav4 = st.columns(4)
 if nav1.button("⚡ AUTO-PILOT", use_container_width=True, type="primary" if st.session_state["pagina_idx"] == 0 else "secondary"):
@@ -169,24 +216,70 @@ if VOCI_MENU.index(scelta_sidebar) != st.session_state["pagina_idx"]:
     st.session_state["pagina_idx"] = VOCI_MENU.index(scelta_sidebar)
     st.rerun()
 
-st.sidebar.html('<div style="height:3px; background:linear-gradient(90deg,transparent,#00D4FF,#FFB800,#E61919,transparent); border-radius:2px; margin:12px 0 16px 0;"></div>')
+st.sidebar.html('<div style="height:3px; background:linear-gradient(90deg,transparent,#00D4FF,#FFB800,#E61919,transparent); border-radius:2px; margin:12px 0 14px 0;"></div>')
 
-st.sidebar.html("""
-<div style="background:linear-gradient(145deg,#0b1930,#13294e); border:1px solid rgba(0,212,255,0.45); border-left:4px solid #FFB800; border-radius:10px; padding:12px; margin-bottom:12px;">
-    <div style="font-size:13px; color:#00E5FF; font-weight:bold; margin-bottom:6px;">🎯 SCALA QUOTE IA</div>
-    <div style="font-size:12px; color:#FFFFFF; margin-bottom:3px;">🛡️ <strong>Raddoppio:</strong> 1.80 – 2.35</div>
-    <div style="font-size:12px; color:#FFFFFF; margin-bottom:3px;">🎯 <strong>Tripla:</strong> 2.80 – 3.60</div>
-    <div style="font-size:12px; color:#FFFFFF; margin-bottom:3px;">🃏 <strong>Poker:</strong> 4.60 – 6.50</div>
-    <div style="font-size:12px; color:#FFFFFF;">🚀 <strong>Bombetta:</strong> ~10.00+</div>
-</div>
-<div style="background:linear-gradient(145deg,#0b1930,#13294e); border:1px solid rgba(0,212,255,0.45); border-left:4px solid #E61919; border-radius:10px; padding:12px; margin-bottom:12px;">
-    <div style="font-size:13px; color:#FFB800; font-weight:bold; margin-bottom:6px;">📡 COPERTURA CAMPIONATI</div>
-    <div style="font-size:12px; color:#FFFFFF;">⚽ Serie A, Premier, Liga, Bundes, Ligue 1, Eredivisie, Liga Portugal</div>
-    <div style="font-size:12px; color:#FFFFFF; margin-top:4px;">🏀 NBA Regular Season &amp; Player Props</div>
-</div>
-""")
+st.sidebar.markdown("### 🎲 Random Bet IA")
+c_rb1, c_rb2 = st.sidebar.columns(2)
+q_target_rnd = c_rb1.number_input("Quota Target:", min_value=1.80, max_value=200.0, value=5.00, step=0.50)
+imp_rnd = c_rb2.number_input("Importo €:", min_value=1.0, max_value=1000.0, value=5.0, step=1.0)
+sport_rnd = st.sidebar.selectbox("Filtro Sport:", ["Tutti (Calcio + NBA + Tennis)", "Solo Calcio", "Solo NBA", "Solo Tennis"], label_visibility="collapsed")
 
-st.sidebar.link_button("📲 Apri Betpassion", "https://betpassion.it", use_container_width=True)
+if st.sidebar.button("🎲 GENERA RANDOM BET IA", type="primary", use_container_width=True):
+    pron_disp = st.session_state.get("ultimi_pronostici", [])
+    if not pron_disp:
+        st.sidebar.warning("⚠️ Nessun pronostico in memoria al momento.")
+    else:
+        df_rnd = pd.DataFrame(pron_disp).drop_duplicates(subset=["Partita"])
+        if sport_rnd == "Solo Calcio":
+            df_rnd = df_rnd[~df_rnd["Sport"].str.contains("NBA|Tennis")]
+        elif sport_rnd == "Solo NBA":
+            df_rnd = df_rnd[df_rnd["Sport"].str.contains("NBA")]
+        elif sport_rnd == "Solo Tennis":
+            df_rnd = df_rnd[df_rnd["Sport"].str.contains("Tennis")]
+
+        pool_rnd = df_rnd.to_dict("records")
+        if not pool_rnd:
+            st.sidebar.info("Nessuna partita disponibile per questo sport.")
+        else:
+            miglior_rnd = None
+            min_scarto = 9999.0
+            for _ in range(60):
+                random.shuffle(pool_rnd)
+                scelte, q_acc = [], 1.0
+                for item in pool_rnd:
+                    if len(scelte) >= 8:
+                        break
+                    nuova_q = q_acc * float(item["Quota Bookmaker"])
+                    if abs(nuova_q - q_target_rnd) <= abs(q_acc - q_target_rnd) or len(scelte) == 0:
+                        scelte.append(item)
+                        q_acc = nuova_q
+                    if q_acc >= q_target_rnd * 0.88:
+                        break
+                scarto = abs(q_acc - q_target_rnd)
+                if scarto < min_scarto:
+                    min_scarto = scarto
+                    miglior_rnd = (scelte, round(q_acc, 2))
+            st.session_state["random_bet_attiva"] = miglior_rnd
+
+if "random_bet_attiva" in st.session_state and st.session_state["random_bet_attiva"]:
+    scelte_r, q_tot_r = st.session_state["random_bet_attiva"]
+    vinc_r = round(q_tot_r * imp_rnd, 2)
+    righe_html = "".join([
+        f"<div style='font-size:11px; border-bottom:1px solid rgba(255,255,255,0.12); padding:4px 0;'>"
+        f"<strong>{x['Partita']}</strong><br><span style='color:#00E5FF;'>🎯 {x['Giocata IA Consigliata']}</span> (~{x['Quota Bookmaker']})</div>"
+        for x in scelte_r
+    ])
+    st.sidebar.html(f"""
+    <div style="background:linear-gradient(145deg,#0b1930,#13294e); border:1px solid #FFB800; border-radius:10px; padding:10px; margin-top:8px; margin-bottom:8px;">
+        <div style="font-size:12px; color:#FFB800; font-weight:bold; margin-bottom:4px;">🎟️ RANDOM BET ({len(scelte_r)} eventi)</div>
+        {righe_html}
+        <div style="margin-top:6px; font-size:12px; text-align:center;">
+            Quota: <strong style="color:#00FF88;">~{q_tot_r:.2f}</strong> | Vincita: <strong style="color:#00FF88;">{vinc_r:.2f} €</strong>
+        </div>
+    </div>
+    """)
+
+st.sidebar.link_button("📲 Gioca su Betpassion", "https://betpassion.it", use_container_width=True)
 st.sidebar.link_button("⚡ Risultati Live (Diretta)", "https://diretta.it", use_container_width=True)
 
 st.html('<div style="height:3px; background:linear-gradient(90deg,transparent,#00D4FF,#FFB800,#E61919,transparent); border-radius:2px; margin:12px 0 18px 0;"></div>')

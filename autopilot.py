@@ -65,7 +65,6 @@ def scarica_fixtures():
     except:
         pass
     return pd.DataFrame()
-
 def calcola_stats_squadra(df, squadra):
     sub = df[(df["HomeTeam"] == squadra) | (df["AwayTeam"] == squadra)].tail(10)
     if len(sub) < 3:
@@ -76,132 +75,123 @@ def calcola_stats_squadra(df, squadra):
             continue
         h, a = float(row["FTHG"]), float(row["FTAG"])
         if row["HomeTeam"] == squadra:
-            gf.append(h); gs.append(a)
+            gf.append(h)
+            gs.append(a)
             pts.append(3 if h > a else (1 if h == a else 0))
         else:
-            gf.append(a); gs.append(h)
+            gf.append(a)
+            gs.append(h)
             pts.append(3 if a > h else (1 if a == h else 0))
         o15.append(1 if (h + a) >= 2 else 0)
     if len(gf) < 3:
         return None
     l5_gf, l5_gs, l5_pts, l5_o15 = gf[-5:], gs[-5:], pts[-5:], o15[-5:]
     return {
-        "gf_m": np.mean(gf), "gs_m": np.mean(gs),
-        "pts5": sum(l5_pts), "rgf5": round(np.mean(l5_gf), 2),
-        "rgs5": round(np.mean(l5_gs), 2), "o15_5": sum(l5_o15)
+        "gf_m": np.mean(gf),
+        "gs_m": np.mean(gs),
+        "pts5": sum(l5_pts),
+        "rgf5": round(np.mean(l5_gf), 2),
+        "rgs5": round(np.mean(l5_gs), 2),
+        "o15_5": sum(l5_o15),
     }
 
 def genera_mercati_calcio(nome_lega, row, sc, st_osp, quota_minima):
     cn, tn = str(row.get("HomeTeam", "")), str(row.get("AwayTeam", ""))
     xgc = round((sc["gf_m"] + st_osp["gs_m"]) / 2 * 1.12, 2)
     xgt = round((st_osp["gf_m"] + sc["gs_m"]) / 2 * 0.92, 2)
-
-    mat = np.outer(poisson.pmf(range(7), xgc), poisson.pmf(range(7), xgt))
+    pmf_c, pmf_t = poisson.pmf(range(7), xgc), poisson.pmf(range(7), xgt)
+    mat = np.outer(pmf_c, pmf_t)
     p1 = np.sum(np.tril(mat, -1)) * 100
     px = np.sum(np.diag(mat)) * 100
     p2 = np.sum(np.triu(mat, 1)) * 100
     p1x, px2 = p1 + px, p2 + px
     gg = np.sum(mat[1:, 1:]) * 100
     o25 = (1 - sum(mat[i, j] for i in range(7) for j in range(7) if (i + j) <= 2)) * 100
+    mg_1_3 = sum(mat[i, j] for i in range(7) for j in range(7) if 1 <= (i + j) <= 3) * 100
     mg_2_4 = sum(mat[i, j] for i in range(7) for j in range(7) if 2 <= (i + j) <= 4) * 100
     mg_2_5 = sum(mat[i, j] for i in range(7) for j in range(7) if 2 <= (i + j) <= 5) * 100
+    mg_c_13, mg_c_24 = sum(pmf_c[1:4]) * 100, sum(pmf_c[2:5]) * 100
+    mg_o_12, mg_o_13 = sum(pmf_t[1:3]) * 100, sum(pmf_t[1:4]) * 100
     c_1x_o15 = sum(mat[i, j] for i in range(7) for j in range(7) if i >= j and (i + j) >= 2) * 100
     c_x2_o15 = sum(mat[i, j] for i in range(7) for j in range(7) if j >= i and (i + j) >= 2) * 100
-    c_1_mg25 = sum(mat[i, j] for i in range(7) for j in range(7) if i > j and 2 <= (i + j) <= 5) * 100
-    c_gg_o25 = sum(mat[i, j] for i in range(1, 7) for j in range(1, 7) if (i + j) >= 3) * 100
-
     data_str = f"{row.get('Date', '')}{converti_ora_calcio_ita(row.get('Time', ''))}"
     q1 = float(row.get("B365H", 0)) if pd.notna(row.get("B365H")) else 0.0
     qx = float(row.get("B365D", 0)) if pd.notna(row.get("B365D")) else 0.0
     q2 = float(row.get("B365A", 0)) if pd.notna(row.get("B365A")) else 0.0
     qo25 = float(row.get("B365>2.5", 0)) if pd.notna(row.get("B365>2.5")) else 0.0
-
-    q1x_reale = round(1.0 / ((1.0 / q1) + (1.0 / qx)), 2) if (q1 > 1.0 and qx > 1.0) else round(100 / max(p1x, 1), 2)
-    qx2_reale = round(1.0 / ((1.0 / q2) + (1.0 / qx)), 2) if (q2 > 1.0 and qx > 1.0) else round(100 / max(px2, 1), 2)
-
-    if sc["pts5"] - st_osp["pts5"] >= 5:
-        f_txt = f"Netto divario di forma tra {cn} ({sc['pts5']} pt nelle ultime 5) e un {tn} in difficoltà ({st_osp['pts5']} pt)."
-    elif st_osp["pts5"] - sc["pts5"] >= 5:
-        f_txt = f"Il {tn} arriva molto più brillante ({st_osp['pts5']} pt nelle ultime 5) rispetto a un {cn} appannato ({sc['pts5']} pt)."
-    else:
-        f_txt = f"Sfida dal rendimento recente equilibrato ({cn} {sc['pts5']} pt vs {tn} {st_osp['pts5']} pt), dove pesano i dettagli tattici."
-
-    if sc["rgf5"] >= 1.8 and st_osp["rgs5"] >= 1.6:
-        g_txt = f"L'attacco di {cn} viaggia a {sc['rgf5']} gol/partita e incrocia una difesa ospite fragile ({st_osp['rgs5']} reti subite/p)."
-    elif st_osp["rgf5"] >= 1.8 and sc["rgs5"] >= 1.6:
-        g_txt = f"Gli ospiti segnano con grande continuità ({st_osp['rgf5']} gol/p) contro una difesa interna che concede {sc['rgs5']} gol a gara."
-    elif (xgc + xgt) >= 2.8:
-        g_txt = f"Entrambe giocano a baricentro alto producendo una stima complessiva di {xgc+xgt:.2f} gol attesi."
-    else:
-        g_txt = f"I modelli stimano {xgc:.2f} xG per {cn} e {xgt:.2f} xG per {tn}, con Over 1.5 uscito {sc['o15_5']+st_osp['o15_5']} volte su 10."
-
-    scheda = f"📊 **DATI:** {cn} ({sc['pts5']}/15 pt, {sc['rgf5']} GF / {sc['rgs5']} GS) vs {tn} ({st_osp['pts5']}/15 pt, {st_osp['rgf5']} GF / {st_osp['rgs5']} GS) | **xG:** {xgc:.2f} – {xgt:.2f}"
-
+    q1x_r = round(1.0 / ((1.0 / q1) + (1.0 / qx)), 2) if (q1 > 1.0 and qx > 1.0) else round(100 / max(p1x, 1), 2)
+    qx2_r = round(1.0 / ((1.0 / q2) + (1.0 / qx)), 2) if (q2 > 1.0 and qx > 1.0) else round(100 / max(px2, 1), 2)
+    scheda = f"📊 **DATI:** {cn} ({sc['pts5']}/15 pt) vs {tn} ({st_osp['pts5']}/15 pt) | **xG:** {xgc:.2f}–{xgt:.2f}"
     candidati = [
-        (f"1 ({cn})", p1, q1, f"🎙️ **PERCHÉ SCEGLIAMO L'1 FISSO:** {f_txt} {g_txt} Il fattore campo spinge {cn} verso i tre punti.\n\n{scheda}"),
-        (f"2 ({tn})", p2, q2, f"🎙️ **PERCHÉ SCEGLIAMO IL 2 ESTERNO:** {f_txt} {g_txt} La superiorità esterna di {tn} vale la vittoria.\n\n{scheda}"),
-        (f"Doppia Chance 1X ({cn})", p1x, q1x_reale, f"🎙️ **PERCHÉ SCEGLIAMO 1X ({cn}):** {f_txt} {g_txt} Scelta solida con quota reale di valore.\n\n{scheda}"),
-        (f"Doppia Chance X2 ({tn})", px2, qx2_reale, f"🎙️ **PERCHÉ SCEGLIAMO X2 ({tn}):** {f_txt} {g_txt} Protegge dal pareggio esterno mantenendo ottimo equilibrio.\n\n{scheda}"),
-        ("Gol (GG)", gg, 1.85, f"🎙️ **PERCHÉ SCEGLIAMO IL GOL:** {f_txt} {g_txt} Ci sono tutti i presupposti per vedere almeno una rete per parte.\n\n{scheda}"),
-        ("Over 2.5 Gol", o25, qo25, f"🎙️ **PERCHÉ SCEGLIAMO L'OVER 2.5:** {f_txt} {g_txt} Partita aperta ideale per almeno 3 reti totali.\n\n{scheda}"),
-        ("Multigol 2-4", mg_2_4, 1.85, f"🎙️ **PERCHÉ SCEGLIAMO IL MULTIGOL 2-4:** {f_txt} {g_txt} Evita lo 0-0 ma copre tutti i risultati regolari da 2 a 4 gol.\n\n{scheda}"),
-        ("Multigol 2-5", mg_2_5, 1.75, f"🎙️ **PERCHÉ SCEGLIAMO IL MULTIGOL 2-5:** {f_txt} {g_txt} Ampio margine di sicurezza dal pari 1-1 fino a match vivaci da 5 gol.\n\n{scheda}"),
-        ("Combo 1X + Over 1.5", c_1x_o15, 1.85, f"🎙️ **PERCHÉ SCEGLIAMO 1X + OVER 1.5:** {f_txt} {g_txt} Protegge dal pareggio con gol (1-1) coprendo anche 2-0, 2-1 e 3-1.\n\n{scheda}"),
-        ("Combo X2 + Over 1.5", c_x2_o15, 1.90, f"🎙️ **PERCHÉ SCEGLIAMO X2 + OVER 1.5:** {f_txt} {g_txt} Unisce la tenuta esterna di {tn} alla quasi certezza di almeno 2 gol.\n\n{scheda}"),
-        ("Combo 1 + Multigol 2-5", c_1_mg25, 2.05, f"🎙️ **PERCHÉ SCEGLIAMO 1 + MULTIGOL 2-5:** {f_txt} {g_txt} Vittoria interna in una gara vivace che alza il valore della quota.\n\n{scheda}"),
-        ("Combo Gol + Over 2.5", c_gg_o25, 2.10, f"🎙️ **PERCHÉ SCEGLIAMO GOL + OVER 2.5:** {f_txt} {g_txt} Sfida ad alto ritmo dove basta un gol per parte più una terza rete.\n\n{scheda}")
+        (f"1 ({cn})", p1, q1, f"🎙️ **1 FISSO:** {cn} spinto dal fattore campo.\n\n{scheda}"),
+        (f"2 ({tn})", p2, q2, f"🎙️ **2 ESTERNO:** {tn} solido in trasferta.\n\n{scheda}"),
+        (f"Doppia Chance 1X ({cn})", p1x, q1x_r, f"🎙️ **1X:** Copre vittoria interna e pari.\n\n{scheda}"),
+        (f"Doppia Chance X2 ({tn})", px2, qx2_r, f"🎙️ **X2:** Protegge il colpo esterno.\n\n{scheda}"),
+        ("Multigol Partita 1-3", mg_1_3, 1.55, f"🎙️ **MG PARTITA 1-3:** Gara equilibrata.\n\n{scheda}"),
+        ("Multigol Partita 2-4", mg_2_4, 1.58, f"🎙️ **MG PARTITA 2-4:** Copre i finali più comuni.\n\n{scheda}"),
+        ("Multigol Partita 2-5", mg_2_5, 1.48, f"🎙️ **MG PARTITA 2-5:** Ampio margine gol.\n\n{scheda}"),
+        (f"Multigol Squadra Casa 1-3 ({cn})", mg_c_13, 1.42, f"🎙️ **MG CASA 1-3:** {cn} con {xgc:.2f} xG.\n\n{scheda}"),
+        (f"Multigol Squadra Casa 2-4 ({cn})", mg_c_24, 1.95, f"🎙️ **MG CASA 2-4:** Spinta offensiva di {cn}.\n\n{scheda}"),
+        (f"Multigol Squadra Ospite 1-2 ({tn})", mg_o_12, 1.62, f"🎙️ **MG OSPITE 1-2:** {tn} con {xgt:.2f} xG.\n\n{scheda}"),
+        (f"Multigol Squadra Ospite 1-3 ({tn})", mg_o_13, 1.50, f"🎙️ **MG OSPITE 1-3:** Copertura gol {tn}.\n\n{scheda}"),
+        ("Gol (GG)", gg, 1.85, f"🎙️ **GOL:** Entrambe a segno.\n\n{scheda}"),
+        ("Over 2.5 Gol", o25, qo25, f"🎙️ **OVER 2.5:** Almeno 3 reti.\n\n{scheda}"),
+        ("Combo 1X + Over 1.5", c_1x_o15, 1.85, f"🎙️ **1X + OVER 1.5:** Copertura + gol.\n\n{scheda}"),
+        ("Combo X2 + Over 1.5", c_x2_o15, 1.90, f"🎙️ **X2 + OVER 1.5:** Tenuta esterna + gol.\n\n{scheda}"),
     ]
-
-    validi_match = []
-    soglia_q = max(quota_minima, 1.55)
-
+    validi, soglia_q = [], max(quota_minima, 1.35)
     for giocata, prob, q_mkt, mot in candidati:
-        if prob >= 62.0:
+        if prob >= 58.0:
             q_equa = round(100 / prob, 2)
-            q_finale = round(q_mkt, 2) if q_mkt >= 1.35 else round(q_equa * 1.07, 2)
-            if q_finale >= soglia_q and q_equa >= 1.35:
-                edge = round((prob / 100 * q_finale - 1) * 100, 1)
-                if edge >= 3.0:
-                    validi_match.append({
-                        "Sport": nome_lega, "Data": data_str, "Partita": f"{cn} vs {tn}",
-                        "Giocata IA Consigliata": giocata, "Probabilità IA %": round(prob, 1),
-                        "Quota Equa IA": q_equa, "Quota Bookmaker": q_finale,
-                        "Stato Valore": f"💎 VALUE (+{edge}%)", "Edge %": edge, "Motivazione Tecnica IA": mot
-                    })
-    return sorted(validi_match, key=lambda x: x["Probabilità IA %"], reverse=True)[:2]
+            q_fin = round(q_mkt, 2) if q_mkt >= 1.30 else round(q_equa * 1.07, 2)
+            edge = round((prob / 100 * q_fin - 1) * 100, 1)
+            if q_fin >= soglia_q and q_equa >= 1.25 and edge >= 1.5:
+                validi.append({
+                    "Sport": nome_lega,
+                    "Data": data_str,
+                    "Partita": f"{cn} vs {tn}",
+                    "Giocata IA Consigliata": giocata,
+                    "Probabilità IA %": round(prob, 1),
+                    "Quota Equa IA": q_equa,
+                    "Quota Bookmaker": q_fin,
+                    "Stato Valore": f"💎 VALUE (+{edge}%)",
+                    "Edge %": edge,
+                    "Motivazione Tecnica IA": mot,
+                })
+    return sorted(validi, key=lambda x: x["Probabilità IA %"], reverse=True)[:3]
 
-def analizza_calcio_autopilot(quota_minima=1.55):
-    risultati = []
+def analizza_calcio_autopilot(quota_minima=1.40):
+    ris = []
     fix = scarica_fixtures()
     if fix.empty or "Div" not in fix.columns:
-        return risultati
+        return ris
     for nome_lega, cod in LEGHE.items():
-        df_storico = scarica_csv_calcio(cod)
-        if df_storico.empty:
+        df_s = scarica_csv_calcio(cod)
+        if df_s.empty:
             continue
         for _, row in fix[fix["Div"] == cod].iterrows():
-            sc = calcola_stats_squadra(df_storico, str(row.get("HomeTeam", "")))
-            st_osp = calcola_stats_squadra(df_storico, str(row.get("AwayTeam", "")))
-            if sc and st_osp:
-                risultati.extend(genera_mercati_calcio(nome_lega, row, sc, st_osp, quota_minima))
-    return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)[:18]
+            sc = calcola_stats_squadra(df_s, str(row.get("HomeTeam", "")))
+            so = calcola_stats_squadra(df_s, str(row.get("AwayTeam", "")))
+            if sc and so:
+                ris.extend(genera_mercati_calcio(nome_lega, row, sc, so, quota_minima))
+    return sorted(ris, key=lambda x: x["Probabilità IA %"], reverse=True)[:22]
 @st.cache_data(ttl=1800)
-def analizza_nba_autopilot(quota_minima=1.55):
+def analizza_nba_autopilot(quota_minima=1.40):
     risultati = []
     try:
-        df_t = leaguedashteamstats.LeagueDashTeamStats(season="2025-26").get_data_frames()[0]
-        df_p = leaguedashplayerstats.LeagueDashPlayerStats(season="2025-26", per_mode_detailed="PerGame").get_data_frames()[0]
-        team_map = {r["TEAM_ABBREVIATION"]: r for _, r in df_t.iterrows()}
+        df_t = leaguedashteamstats.LeagueDashTeamStats(season="2026-27", timeout=15).get_data_frames()[0]
+        df_p = leaguedashplayerstats.LeagueDashPlayerStats(season="2026-27", per_mode_detailed="PerGame", timeout=15).get_data_frames()[0]
+        team_map = {int(r["TEAM_ID"]): r for _, r in df_t.iterrows()}
+        nome_map = {int(r["TEAM_ID"]): str(r["TEAM_NAME"]) for _, r in df_t.iterrows()}
+
         oggi_dt = datetime.utcnow() + timedelta(hours=1)
         partite_viste = set()
 
         for offset in range(4):
             g_str = (oggi_dt + timedelta(days=offset)).strftime("%m/%d/%Y")
             try:
-                sb = scoreboardv2.ScoreboardV2(game_date=g_str)
-                hdr = sb.game_header.get_data_frames()[0]
-                line = sb.line_score.get_data_frames()[0]
-            except:
+                hdr = scoreboardv2.ScoreboardV2(game_date=g_str, timeout=15).get_data_frames()[0]
+            except Exception:
                 continue
             if hdr.empty:
                 continue
@@ -214,34 +204,34 @@ def analizza_nba_autopilot(quota_minima=1.55):
                 stato_g = str(g.get("GAME_STATUS_TEXT", ""))
                 if "Final" in stato_g:
                     continue
-                g_line = line[line["GAME_ID"] == gid]
-                if len(g_line) < 2:
-                    continue
-                t1, t2 = g_line.iloc[0]["TEAM_ABBREVIATION"], g_line.iloc[1]["TEAM_ABBREVIATION"]
-                if t1 not in team_map or t2 not in team_map:
+
+                id1 = int(g["HOME_TEAM_ID"])
+                id2 = int(g["VISITOR_TEAM_ID"])
+                if id1 not in team_map or id2 not in team_map:
                     continue
 
-                s1, s2 = team_map[t1], team_map[t2]
+                t1, t2 = nome_map[id1], nome_map[id2]
+                s1, s2 = team_map[id1], team_map[id2]
                 pace = (float(s1.get("PACE", 99)) + float(s2.get("PACE", 99))) / 2.0
                 off1, def2 = float(s1.get("OFF_RATING", 112)), float(s2.get("DEF_RATING", 112))
                 off2, def1 = float(s2.get("OFF_RATING", 112)), float(s1.get("DEF_RATING", 112))
                 net_diff = abs(float(s1.get("NET_RATING", 0)) - float(s2.get("NET_RATING", 0)))
 
-                for team_abbr, off_r, def_opp, opp_abbr in [(t1, off1, def2, t2), (t2, off2, def1, t1)]:
-                    sub_p = df_p[(df_p["TEAM_ABBREVIATION"] == team_abbr) & (df_p["MIN"] >= 28.0) & (df_p["GP"] >= 10)]
-                    sub_p = sub_p.sort_values(by="PTS", ascending=False).head(2)
+                for tid_curr, off_r, def_opp, opp_name in [(id1, off1, def2, t2), (id2, off2, def1, t1)]:
+                    sub_p = df_p[(df_p["TEAM_ID"] == tid_curr) & (df_p["MIN"] >= 25.0) & (df_p["GP"] >= 5)]
+                    sub_p = sub_p.sort_values(by="PTS", ascending=False).head(3)
                     for _, p in sub_p.iterrows():
                         nome = p["PLAYER_NAME"]
                         pts_m, reb_m, ast_m = float(p["PTS"]), float(p["REB"]), float(p["AST"])
                         min_m = float(p["MIN"])
                         fattore = (pace / 99.5) * ((off_r + def_opp) / 224.0)
-                        if net_diff >= 11.0:
-                            fattore *= 0.90
+                        if net_diff >= 13.0:
+                            fattore *= 0.92
 
                         for prop_lbl, media, dev, q_base in [
-                            ("Punti Over", pts_m, 6.2, 1.85),
-                            ("Rimbalzi Over", reb_m, 3.1, 1.85),
-                            ("Assist Over", ast_m, 2.7, 1.88)
+                            ("Punti Over", pts_m, 6.0, 1.85),
+                            ("Rimbalzi Over", reb_m, 3.0, 1.85),
+                            ("Assist Over", ast_m, 2.6, 1.88),
                         ]:
                             linea = round((media * 0.94) * 2) / 2.0
                             if linea < 3.5 and prop_lbl != "Assist Over":
@@ -255,26 +245,31 @@ def analizza_nba_autopilot(quota_minima=1.55):
                             q_mkt = max(q_base, round(q_equa * 1.06, 2))
                             edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
 
-                            if prob >= 61.5 and q_mkt >= max(quota_minima, 1.55) and edge >= 4.0:
+                            if prob >= 56.0 and q_mkt >= max(quota_minima, 1.40) and edge >= 1.5:
                                 data_nba = f"{(oggi_dt + timedelta(days=offset)).strftime('%d/%m')}{converti_ora_nba_ita(stato_g)}"
                                 mot = (
                                     f"🎙️ **PERCHÉ SCEGLIAMO {nome} ({prop_lbl} {linea}+):** Media stagionale di {media:.1f} in {min_m:.1f} min/gara, "
-                                    f"proiettata a {media_att:.1f} grazie al ritmo combinato ({pace:.1f} Pace) contro la difesa di {opp_abbr} (DefRtg {def_opp:.1f}).\n\n"
-                                    f"📊 **DATI:** {team_abbr} vs {opp_abbr} | **Gap Squadre:** {net_diff:.1f} NetRtg"
+                                    f"proiettata a {media_att:.1f} grazie al ritmo combinato ({pace:.1f} Pace) contro la difesa di {opp_name} (DefRtg {def_opp:.1f}).\n\n"
+                                    f"📊 **DATI:** {t1} vs {t2} | **Gap Squadre:** {net_diff:.1f} NetRtg"
                                 )
                                 risultati.append({
-                                    "Sport": "🏀 NBA Giocatori", "Data": data_nba, "Partita": f"{t1} vs {t2}",
+                                    "Sport": "🏀 NBA Giocatori",
+                                    "Data": data_nba,
+                                    "Partita": f"{t1} vs {t2}",
                                     "Giocata IA Consigliata": f"{nome} — {prop_lbl} {linea}+",
-                                    "Probabilità IA %": round(prob, 1), "Quota Equa IA": q_equa,
-                                    "Quota Bookmaker": q_mkt, "Stato Valore": f"💎 VALUE (+{edge}%)",
-                                    "Edge %": edge, "Motivazione Tecnica IA": mot
+                                    "Probabilità IA %": round(prob, 1),
+                                    "Quota Equa IA": q_equa,
+                                    "Quota Bookmaker": q_mkt,
+                                    "Stato Valore": f"💎 VALUE (+{edge}%)",
+                                    "Edge %": edge,
+                                    "Motivazione Tecnica IA": mot,
                                 })
                                 break
-    except:
-        pass
-    return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)[:10]
+    except Exception as e:
+        st.session_state["nba_errore"] = str(e)
+    return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)[:16]
 @st.cache_data(ttl=1800)
-def analizza_tennis_autopilot(quota_minima=1.55):
+def analizza_tennis_autopilot(quota_minima=1.40):
     risultati = []
     circuiti = [("🎾 Tennis ATP", "atp"), ("🎾 Tennis WTA", "wta")]
     oggi_dt = datetime.utcnow() + timedelta(hours=1)
@@ -284,9 +279,8 @@ def analizza_tennis_autopilot(quota_minima=1.55):
         for offset in range(4):
             g_param = (oggi_dt + timedelta(days=offset)).strftime("%Y%m%d")
             try:
-                host = "https://espn.com"
-                path = f"/apis/site/v2/sports/tennis/{tour}/scoreboard?dates={g_param}"
-                r = requests.get("https://" + host + path, timeout=6).json()
+                url = f"https://espn.com{tour}/scoreboard?dates={g_param}"
+                r = requests.get(url, timeout=6).json()
                 for ev in r.get("events", []):
                     torneo = ev.get("name", tour.upper())
                     for grp in ev.get("groupings", []):
@@ -316,7 +310,7 @@ def analizza_tennis_autopilot(quota_minima=1.55):
                             q_equa = round(100.0 / prob, 2)
                             q_mkt = round(q_equa * 1.08, 2)
 
-                            if q_mkt >= max(quota_minima, 1.55):
+                            if q_mkt >= max(quota_minima, 1.40):
                                 edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
                                 data_t = str(comp.get("date", ""))[:10]
                                 mot = (
@@ -325,62 +319,58 @@ def analizza_tennis_autopilot(quota_minima=1.55):
                                     f"📊 **DATI:** {fav} (Rank #{rk_f}) vs {dog} (Rank #{rk_d}) | **Torneo:** {torneo}"
                                 )
                                 risultati.append({
-                                    "Sport": etichetta, "Data": data_t, "Partita": match_id,
+                                    "Sport": etichetta,
+                                    "Data": data_t,
+                                    "Partita": match_id,
                                     "Giocata IA Consigliata": f"1 ({fav})" if fav == n1 else f"2 ({fav})",
                                     "Probabilità IA %": round(prob, 1),
-                                    "Quota Equa IA": q_equa, "Quota Bookmaker": q_mkt,
-                                    "Stato Valore": f"💎 VALUE (+{edge}%)", "Edge %": edge,
-                                    "Motivazione Tecnica IA": mot
+                                    "Quota Equa IA": q_equa,
+                                    "Quota Bookmaker": q_mkt,
+                                    "Stato Valore": f"💎 VALUE (+{edge}%)",
+                                    "Edge %": edge,
+                                    "Motivazione Tecnica IA": mot,
                                 })
-            except:
+            except Exception:
                 pass
     return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)[:10]
 
+def _esegui_scansione(quota_minima):
+    res_c = analizza_calcio_autopilot(quota_minima)
+    res_n = analizza_nba_autopilot(quota_minima)
+    res_t = analizza_tennis_autopilot(quota_minima)
+    st.session_state["ultimi_pronostici"] = res_c + res_n + res_t
+    st.session_state["diagnostica"] = (len(res_c), len(res_n), len(res_t))
+    st.session_state["autopilot_quota_caricata"] = quota_minima
 def mostra_autopilot():
     st.subheader("⚡ AUTO-PILOT CECCHINO — Orizzonte 4 Giorni (Calcio, NBA, Tennis)")
-    st.write("L'IA analizza le partite dei **prossimi 4 giorni** per permetterti di preparare in anticipo **Raddoppio, Tripla, Poker, Bombetta e Random Bet**.")
+    st.write("Palinsesto e pronostici caricati in automatico all'apertura (Doppie Chance, Multigol Partita/Squadra, NBA Props e Tennis).")
 
-    c1, c2 = st.columns([2, 3])
+    c1, c2, c3 = st.columns([2, 3, 1])
     with c1:
-        quota_minima = st.slider("🎯 Quota Minima Singola:", 1.55, 2.50, 1.65, 0.05)
+        quota_minima = st.slider("🎯 Quota Minima Singola:", 1.35, 2.50, 1.42, 0.05)
     with c2:
         filtro_sport = st.multiselect(
             "Mostra Sport:",
             ["⚽ Calcio Europeo", "🏀 NBA Giocatori (Notte)", "🎾 Tennis ATP/WTA"],
             default=["⚽ Calcio Europeo", "🏀 NBA Giocatori (Notte)", "🎾 Tennis ATP/WTA"]
         )
+    with c3:
+        st.write("")
+        if st.button("🔄 Aggiorna", use_container_width=True):
+            st.cache_data.clear()
+            st.session_state.pop("nba_errore", None)
+            with st.spinner("Aggiornamento palinsesto..."):
+                _esegui_scansione(quota_minima)
 
-    if st.button("🚀 AVVIA SCANSIONE SELEZIONATORE IA (4 GIORNI)", type="primary", use_container_width=True):
-        st.cache_data.clear()
-        tutti = []
-        barra = st.progress(0)
-        stato = st.empty()
-
-        stato.text("⚽ Selezione migliori mercati Calcio Europeo...")
-        barra.progress(0.35)
-        res_c = analizza_calcio_autopilot(quota_minima)
-        tutti.extend(res_c)
-
-        stato.text("🏀 Selezione migliori giocatori NBA (Prossimi 4 giorni)...")
-        barra.progress(0.70)
-        res_n = analizza_nba_autopilot(quota_minima)
-        tutti.extend(res_n)
-
-        stato.text("🎾 Scansione tabelloni Tennis ATP & WTA (Prossimi 4 giorni)...")
-        barra.progress(1.0)
-        res_t = analizza_tennis_autopilot(quota_minima)
-        tutti.extend(res_t)
-
-        barra.empty()
-        stato.empty()
-        st.session_state["ultimi_pronostici"] = tutti
-        st.session_state["diagnostica"] = (len(res_c), len(res_n), len(res_t))
+    if "ultimi_pronostici" not in st.session_state or st.session_state.get("autopilot_quota_caricata") != quota_minima:
+        with st.spinner("Caricamento automatico palinsesto e pronostici (4 giorni)..."):
+            _esegui_scansione(quota_minima)
 
     if "diagnostica" in st.session_state:
-        diag = st.session_state["diagnostica"]
-        nc, nn = diag[0], diag[1]
-        nt = diag[2] if len(diag) > 2 else 0
-        st.caption(f"📡 Pronostici selezionati (4 giorni): **{nc}** Calcio | **{nn}** NBA | **{nt}** Tennis.")
+        nc, nn, nt = st.session_state["diagnostica"]
+        st.caption(f"📡 Palinsesto caricato (4 giorni): **{nc}** Calcio | **{nn}** NBA | **{nt}** Tennis.")
+    if st.session_state.get("nba_errore"):
+        st.caption(f"⚠️ Nota NBA API: {st.session_state['nba_errore']}")
 
     tutti_salvati = st.session_state.get("ultimi_pronostici", [])
     if tutti_salvati:
@@ -419,5 +409,5 @@ def mostra_autopilot():
                         st.toast("✅ Salvato nel Registro Storico!", icon="💾")
                     else:
                         st.warning("Già salvato oggi nel Registro!")
-    elif "diagnostica" in st.session_state:
-        st.info("⏸️ Oggi ci sono poche partite affidabili con i filtri attuali: l'IA preferisce non forzare giocate rischiose!")
+    else:
+        st.info("⏸️ Nessun pronostico disponibile con i filtri attuali. Prova a cliccare **🔄 Aggiorna** o ad abbassare la **Quota Minima**.")
