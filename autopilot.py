@@ -264,7 +264,7 @@ def analizza_nba_autopilot(quota_minima=1.55):
     risultati = []
     try:
         lista_infortunati = scarica_infortuni_nba()
-        oggi_dt = datetime.now()
+        oggi_dt = datetime.utcnow() + timedelta(hours=1)
         ieri_str = (oggi_dt - timedelta(days=1)).strftime("%Y-%m-%d")
         sb_ieri = scoreboardv2.ScoreboardV2(game_date=ieri_str).get_data_frames()[0]
         squadre_b2b = set(sb_ieri["HOME_TEAM_ID"]).union(set(sb_ieri["VISITOR_TEAM_ID"]))
@@ -306,8 +306,8 @@ def analizza_nba_autopilot(quota_minima=1.55):
                 # Tiene al massimo i 3 mercati/giocatori DIVERSI migliori per questa partita
                 candidati_match.sort(key=lambda x: x["Probabilità IA %"], reverse=True)
                 risultati.extend(candidati_match[:3])
-    except:
-        pass
+    except Exception as e:
+    st.caption(f"⚠️ Nota server NBA: {e}")
     return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)[:20]
 
 def mostra_autopilot():
