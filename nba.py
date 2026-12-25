@@ -1,18 +1,17 @@
-
 import streamlit as st
 import pandas as pd
 from registro import aggiungi_da_autopilot
 
 def mostra_modulo_nba():
-    st.subheader("🛠️ COSTRUTTORE & ANALIZZATORE SCHEDINA SU MISURA")
-    st.write("Seleziona tu a mano gli eventi tra quelli scansionati dall'**Auto-Pilot**: l'IA calcola in tempo reale la **Quota Totale**, l'**Affidabilità Combinata %** e la **Vincita Potenziale**.")
+    st.subheader("🛠️ COSTRUTTORE SU MISURA — Attingi dal Pool Consigliato dall'IA")
+    st.write("Consulta qui sotto la **bacheca dei migliori pronostici consigliati dall'IA** (con lettura tattica) e seleziona quelli che vuoi unire nella tua bolletta personale.")
 
     pronostici = st.session_state.get("ultimi_pronostici", [])
     if not pronostici:
-        st.warning("⚠️ Prima vai su **⚡ AUTO-PILOT** e premi **'AVVIA SCANSIONE'**, così avrai tutti gli eventi disponibili da selezionare!")
+        st.warning("⚠️ Prima vai su **⚡ AUTO-PILOT** e premi **'AVVIA SCANSIONE'**, così avrai il pool aggiornato di oggi!")
         return
 
-    df = pd.DataFrame(pronostici).drop_duplicates(subset=["Partita", "Giocata IA Consigliata"])
+    df = pd.DataFrame(pronostici).drop_duplicates(subset=["Partita"])
     df = df.sort_values(by="Probabilità IA %", ascending=False).reset_index(drop=True)
 
     df["Etichetta"] = df.apply(
@@ -21,55 +20,55 @@ def mostra_modulo_nba():
     )
 
     selezionate = st.multiselect(
-        "🎯 Scegli le giocate da inserire nella tua bolletta personalizzata:",
+        "🎯 Scegli dal Pool IA le giocate per la tua schedina personalizzata:",
         options=df["Etichetta"].tolist(),
-        placeholder="Tocca qui per scegliere 2 o più partite..."
+        placeholder="Tocca qui per aggiungere partite alla tua bolletta..."
     )
 
-    if not selezionate:
-        st.info("👆 Seleziona almeno 1 o 2 giocate dall'elenco qui sopra per analizzare la tua schedina personalizzata.")
-        return
+    if selezionate:
+        df_scelte = df[df["Etichetta"].isin(selezionate)]
+        q_totale = 1.0
+        prob_combinata = 1.0
+        for _, r in df_scelte.iterrows():
+            q_totale *= float(r["Quota Bookmaker"])
+            prob_combinata *= (float(r["Probabilità IA %"]) / 100.0)
 
-    df_scelte = df[df["Etichetta"].isin(selezionate)]
+        with st.container(border=True):
+            st.markdown("### 🧾 La Tua Schedina Personalizzata")
+            c1, c2, c3, c4 = st.columns(4)
+            puntata = c1.number_input("💶 Puntata (€):", min_value=1.0, max_value=5000.0, value=10.0, step=1.0)
+            vincita_pot = round(puntata * q_totale, 2)
+            c2.metric("Quota Totale", f"~{q_totale:.2f}")
+            c3.metric("Affidabilità IA", f"{prob_combinata*100:.1f}%")
+            c4.metric("Vincita Potenziale", f"{vincita_pot:.2f} €", f"+{vincita_pot - puntata:.2f} €")
 
-    if df_scelte["Partita"].nunique() < len(df_scelte):
-        st.warning("⚠️ Attenzione: hai selezionato più di un esito sulla stessa partita. Su alcuni bookmaker non sono cumulabili nella stessa multipla.")
-
-    q_totale = 1.0
-    prob_combinata = 1.0
-    for _, r in df_scelte.iterrows():
-        q_totale *= float(r["Quota Bookmaker"])
-        prob_combinata *= (float(r["Probabilità IA %"]) / 100.0)
+            if st.button("💾 Salva la Mia Schedina nel Registro", type="primary", use_container_width=True):
+                riepilogo_partite = " + ".join(df_scelte["Partita"].tolist())[:85]
+                riepilogo_giocate = " | ".join(df_scelte["Giocata IA Consigliata"].tolist())[:120]
+                if aggiungi_da_autopilot("🛠️ Multipla Su Misura", riepilogo_partite, riepilogo_giocate, round(q_totale, 2), puntata):
+                    st.success("✅ Schedina salvata nel Registro!")
+                else:
+                    st.warning("Questa schedina è già stata salvata oggi nel Registro.")
 
     st.markdown("---")
-    c1, c2 = st.columns([1, 2])
-    puntata = c1.number_input("💶 Importo che vuoi giocare (€):", min_value=1.0, max_value=5000.0, value=10.0, step=1.0)
-    vincita_pot = round(puntata * q_totale, 2)
+    st.markdown("### 📋 Bacheca Pool Migliori Consigli IA di Oggi (Calcio & NBA)")
+    tab_c, tab_n = st.tabs(["⚽ Pool Consigli Calcio", "🏀 Pool Consigli NBA"])
 
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Quota Totale Multipla", f"~{q_totale:.2f}")
-    m2.metric("Affidabilità Combinata IA", f"{prob_combinata*100:.1f}%")
-    m3.metric("Vincita Potenziale (€)", f"{vincita_pot:.2f} €", f"+{vincita_pot - puntata:.2f} € netti")
+    with tab_c:
+        df_c = df[~df["Sport"].str.contains("NBA")]
+        if df_c.empty:
+            st.info("Nessun consiglio Calcio disponibile al momento.")
+        for _, r in df_c.iterrows():
+            with st.container(border=True):
+                st.markdown(f"**{r['Sport']}** | {r['Data']} — **{r['Partita']}**\n* 🎯 **{r['Giocata IA Consigliata']}** | Quota: **~{r['Quota Bookmaker']}** | Probabilità IA: **{r['Probabilità IA %']}%**")
+                st.caption(r["Motivazione Tecnica IA"])
 
-    if prob_combinata * 100 >= 45.0:
-        st.success("✅ **BOLLETTA EQUILIBRATA:** Buona tenuta matematica tra quota totale e probabilità reale stimata.")
-    elif prob_combinata * 100 >= 25.0:
-        st.info("⚖️ **BOLLETTA A RISCHIO MEDIO:** Quota interessante, mantieni una puntata prudente.")
-    else:
-        st.warning("🔥 **BOLLETTA AD ALTO RISCHIO (BOMBA):** Molti eventi combinati: consigliato giocarsi solo una piccola cifra di divertimento.")
+    with tab_n:
+        df_n = df[df["Sport"].str.contains("NBA")]
+        if df_n.empty:
+            st.info("Nessun consiglio NBA disponibile al momento.")
+        for _, r in df_n.iterrows():
+            with st.container(border=True):
+                st.markdown(f"**{r['Sport']}** | {r['Data']} — **{r['Partita']}**\n* 🎯 **{r['Giocata IA Consigliata']}** | Quota: **~{r['Quota Bookmaker']}** | Probabilità IA: **{r['Probabilità IA %']}%**")
+                st.caption(r["Motivazione Tecnica IA"])
 
-    st.markdown("### 📋 Riepilogo Eventi Scelti")
-    for _, r in df_scelte.iterrows():
-        with st.container(border=True):
-            st.markdown(f"**{r['Partita']}** ({r['Data']})\n* 🎯 **{r['Giocata IA Consigliata']}** — Quota: **~{r['Quota Bookmaker']}** | Probabilità IA: **{r['Probabilità IA %']}%**")
-            with st.expander("📋 Vedi Motivazione IA"):
-                st.write(r["Motivazione Tecnica IA"])
-
-    if st.button("💾 Salva questa Schedina nel Registro Storico", type="primary", use_container_width=True):
-        riepilogo_partite = " + ".join(df_scelte["Partita"].tolist())
-        riepilogo_giocate = " | ".join(df_scelte["Giocata IA Consigliata"].tolist())
-        ok = aggiungi_da_autopilot("🎟️ Multipla Su Misura", riepilogo_partite[:80], riepilogo_giocate[:120], round(q_totale, 2), puntata)
-        if ok:
-            st.success("✅ Schedina salvata nel Registro! Potrai aggiornarne l'esito dalla scheda Registro & Budget.")
-        else:
-            st.warning("Questa schedina è già stata salvata oggi nel Registro.")
