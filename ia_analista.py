@@ -6,6 +6,7 @@ from google.genai import types
 
 FILE_KEY_GEMINI = "gemini_api_key.txt"
 FILE_KEY_ODDS = "odds_api_key.txt"
+HOST_ODDS = "https://" + "https://the-odds-api.com"
 
 def carica_chiave_gemini():
     try:
@@ -107,11 +108,11 @@ def scarica_quote_reali_sport(api_key, sport_key):
         return {}
     mappa_quote = {}
     try:
-        url = f"https://the-odds-api.com{sport_key}/odds"
+        url = f"{HOST_ODDS}/v4/sports/{sport_key}/odds"
         params = {
             "apiKey": api_key,
             "regions": "eu",
-            "markets": "h2h,totals",
+            "markets": "h2h,totals,btts",
             "oddsFormat": "decimal"
         }
         r = requests.get(url, params=params, timeout=8)
@@ -124,26 +125,41 @@ def scarica_quote_reali_sport(api_key, sport_key):
             bms = ev.get("bookmakers", [])
             if not bms:
                 continue
-            q_h, q_d, q_a, q_o25 = None, None, None, None
+            qh_list, qd_list, qa_list, qo25_list, qgg_list = [], [], [], [], []
             for bm in bms:
                 for mkt in bm.get("markets", []):
                     if mkt.get("key") == "h2h":
                         for out in mkt.get("outcomes", []):
                             nm = out.get("name", "").strip().lower()
                             pr = float(out.get("price", 0))
-                            if nm == home and (not q_h or pr > q_h):
-                                q_h = pr
-                            elif nm == away and (not q_a or pr > q_a):
-                                q_a = pr
-                            elif nm == "draw" and (not q_d or pr > q_d):
-                                q_d = pr
+                            if pr <= 1.01:
+                                continue
+                            if nm == home:
+                                qh_list.append(pr)
+                            elif nm == away:
+                                qa_list.append(pr)
+                            elif nm == "draw":
+                                qd_list.append(pr)
                     elif mkt.get("key") == "totals":
                         for out in mkt.get("outcomes", []):
                             if out.get("name") == "Over" and float(out.get("point", 0)) == 2.5:
                                 pr = float(out.get("price", 0))
-                                if not q_o25 or pr > q_o25:
-                                    q_o25 = pr
-            mappa_quote[chiave_match] = {"1": q_h, "X": q_d, "2": q_a, "O25": q_o25}
+                                if pr > 1.01:
+                                    qo25_list.append(pr)
+                    elif mkt.get("key") == "btts":
+                        for out in mkt.get("outcomes", []):
+                            if out.get("name") == "Yes":
+                                pr = float(out.get("price", 0))
+                                if pr > 1.01:
+                                    qgg_list.append(pr)
+
+            mappa_quote[chiave_match] = {
+                "1": round(sum(qh_list) / len(qh_list), 2) if qh_list else None,
+                "X": round(sum(qd_list) / len(qd_list), 2) if qd_list else None,
+                "2": round(sum(qa_list) / len(qa_list), 2) if qa_list else None,
+                "O25": round(sum(qo25_list) / len(qo25_list), 2) if qo25_list else None,
+                "GG": round(sum(qgg_list) / len(qgg_list), 2) if qgg_list else None,
+            }
     except Exception:
         pass
     return mappa_quote
@@ -218,8 +234,3 @@ DOMANDA UTENTE: {domanda_utente}"""
         resp = client.models.generate_content(
             model="gemini-3.5-flash-lite",
             contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.4),
-        )
-        return resp.text or "Nessuna risposta."
-    except Exception as e:
-        return f"⚠️ Errore: {e}"
