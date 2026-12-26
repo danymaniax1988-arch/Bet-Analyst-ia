@@ -238,3 +238,39 @@ DOMANDA UTENTE: {domanda_utente}"""
         return resp.text or "Nessuna risposta."
     except Exception as e:
         return f"⚠️ Errore: {e}"
+@st.cache_data(ttl=3600, show_spinner=False)
+def selezione_intelligente_gemini_batch(api_key, dossier_partite_json):
+    if not api_key or not dossier_partite_json:
+        return {}
+    try:
+        import json
+        client = genai.Client(api_key=api_key)
+        prompt = f"""Sei il Capo Analista Quantitativo di un fondo di scommesse sportive.
+Ti fornisco i dati statistici reali (forma ultime 5, rendimento specifico casa/trasferta, xG, corner, cartellini) e le quote reali di mercato delle partite di oggi/domani.
+
+Per OGNI partita, scegli L'UNICO pronostico più solido, logico e con il miglior rapporto probabilità/quota (evitando trappole o squadre fuori forma).
+Usa ESATTAMENTE la dicitura esatta del mercato tra quelli elencati nei dati della partita.
+
+Rispondi SOLO con un oggetto JSON valido (nessun testo prima o dopo, niente markdown ```json) con questo schema:
+{{
+  "Nome Casa vs Nome Ospite": {{
+    "mercato": "Nome esatto del mercato scelto",
+    "prob": 64.5,
+    "motivo": "Spiegazione tecnica sintetica in 2 righe basata su forma casa/trasferta, xG e valore quota."
+  }}
+}}
+
+DOSSIER PARTITE:
+{dossier_partite_json}"""
+
+        resp = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.2),
+        )
+        txt = (resp.text or "").strip()
+        if txt.startswith("```"):
+            txt = txt.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        return json.loads(txt)
+    except Exception:
+        return {}
