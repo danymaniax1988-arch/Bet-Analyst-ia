@@ -1,25 +1,23 @@
 import os
-import json
+import requests
 import streamlit as st
 from google import genai
 from google.genai import types
 
-FILE_KEY = "gemini_api_key.txt"
+FILE_KEY_GEMINI = "gemini_api_key.txt"
+FILE_KEY_ODDS = "odds_api_key.txt"
 
 def carica_chiave_gemini():
-    # 1. Cerca nei Secrets di Streamlit Cloud
     try:
         if "GEMINI_API_KEY" in st.secrets:
             return str(st.secrets["GEMINI_API_KEY"]).strip()
     except Exception:
         pass
-    # 2. Cerca nella sessione corrente
     if st.session_state.get("gemini_key"):
         return st.session_state["gemini_key"].strip()
-    # 3. Cerca nel file locale sul PC
-    if os.path.exists(FILE_KEY):
+    if os.path.exists(FILE_KEY_GEMINI):
         try:
-            with open(FILE_KEY, "r", encoding="utf-8") as f:
+            with open(FILE_KEY_GEMINI, "r", encoding="utf-8") as f:
                 k = f.read().strip()
                 if k:
                     st.session_state["gemini_key"] = k
@@ -32,7 +30,35 @@ def salva_chiave_gemini(chiave):
     chiave = chiave.strip()
     st.session_state["gemini_key"] = chiave
     try:
-        with open(FILE_KEY, "w", encoding="utf-8") as f:
+        with open(FILE_KEY_GEMINI, "w", encoding="utf-8") as f:
+            f.write(chiave)
+    except Exception:
+        pass
+
+def carica_chiave_odds():
+    try:
+        if "ODDS_API_KEY" in st.secrets:
+            return str(st.secrets["ODDS_API_KEY"]).strip()
+    except Exception:
+        pass
+    if st.session_state.get("odds_key"):
+        return st.session_state["odds_key"].strip()
+    if os.path.exists(FILE_KEY_ODDS):
+        try:
+            with open(FILE_KEY_ODDS, "r", encoding="utf-8") as f:
+                k = f.read().strip()
+                if k:
+                    st.session_state["odds_key"] = k
+                    return k
+        except Exception:
+            pass
+    return ""
+
+def salva_chiave_odds(chiave):
+    chiave = chiave.strip()
+    st.session_state["odds_key"] = chiave
+    try:
+        with open(FILE_KEY_ODDS, "w", encoding="utf-8") as f:
             f.write(chiave)
     except Exception:
         pass
@@ -41,35 +67,98 @@ def box_chiave_sidebar():
     st.sidebar.markdown("### 🧠 Motore Gemini IA")
     chiave_att = carica_chiave_gemini()
     if chiave_att:
-        st.sidebar.success("🟢 Gemini IA Attivo")
-        with st.sidebar.expander("🔑 Cambia API Key"):
+        st.sidebar.success("🟢 Gemini 3.5 Flash-Lite Attivo")
+        with st.sidebar.expander("🔑 Cambia Key Gemini"):
             nuova = st.text_input("Nuova API Key:", type="password", key="inp_new_gem")
-            if st.button("Salva Chiave", key="btn_upd_gem"):
-                if nuova.startswith("AIza"):
+            if st.button("Salva Key Gemini", key="btn_upd_gem"):
+                if len(nuova.strip()) > 10:
                     salva_chiave_gemini(nuova)
                     st.rerun()
     else:
-        st.sidebar.warning("🔴 Inserisci la chiave gratuita Google AI Studio")
-        k_in = st.sidebar.text_input("Incolla API Key (AIza...):", type="password", key="inp_gem_key")
+        st.sidebar.warning("🔴 Inserisci chiave Google AI Studio")
+        k_in = st.sidebar.text_input("Incolla API Key Gemini:", type="password", key="inp_gem_key")
         if st.sidebar.button("💾 Attiva Gemini IA", type="primary", use_container_width=True):
-            if k_in.strip().startswith("AIza"):
+            if len(k_in.strip()) > 10:
                 salva_chiave_gemini(k_in)
-                st.toast("✅ Motore Gemini IA attivato!", icon="🧠")
                 st.rerun()
-            else:
-                st.sidebar.error("Chiave non valida (deve iniziare con AIza).")
+
+    st.sidebar.markdown("### 💹 Quote Reali Bookmaker")
+    chiave_o = carica_chiave_odds()
+    if chiave_o:
+        st.sidebar.success("🟢 Quote Reali Live Attive")
+        with st.sidebar.expander("🔑 Cambia Key Odds API"):
+            nuova_o = st.text_input("Nuova Odds API Key:", type="password", key="inp_new_odds")
+            if st.button("Salva Key Odds", key="btn_upd_odds"):
+                if len(nuova_o.strip()) > 10:
+                    salva_chiave_odds(nuova_o)
+                    st.rerun()
+    else:
+        st.sidebar.info("🟡 Opzionale: inserisci chiave The Odds API per quote reali")
+        ko_in = st.sidebar.text_input("Incolla Odds API Key:", type="password", key="inp_odds_key")
+        if st.sidebar.button("💾 Attiva Quote Reali", use_container_width=True):
+            if len(ko_in.strip()) > 10:
+                salva_chiave_odds(ko_in)
+                st.toast("✅ Quote reali bookmaker attivate!", icon="💹")
+                st.rerun()
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def scarica_quote_reali_sport(api_key, sport_key):
+    if not api_key or not sport_key:
+        return {}
+    mappa_quote = {}
+    try:
+        url = f"https://the-odds-api.com{sport_key}/odds"
+        params = {
+            "apiKey": api_key,
+            "regions": "eu",
+            "markets": "h2h,totals",
+            "oddsFormat": "decimal"
+        }
+        r = requests.get(url, params=params, timeout=8)
+        if r.status_code != 200:
+            return {}
+        for ev in r.json():
+            home = ev.get("home_team", "").strip().lower()
+            away = ev.get("away_team", "").strip().lower()
+            chiave_match = f"{home}|{away}"
+            bms = ev.get("bookmakers", [])
+            if not bms:
+                continue
+            q_h, q_d, q_a, q_o25 = None, None, None, None
+            for bm in bms:
+                for mkt in bm.get("markets", []):
+                    if mkt.get("key") == "h2h":
+                        for out in mkt.get("outcomes", []):
+                            nm = out.get("name", "").strip().lower()
+                            pr = float(out.get("price", 0))
+                            if nm == home and (not q_h or pr > q_h):
+                                q_h = pr
+                            elif nm == away and (not q_a or pr > q_a):
+                                q_a = pr
+                            elif nm == "draw" and (not q_d or pr > q_d):
+                                q_d = pr
+                    elif mkt.get("key") == "totals":
+                        for out in mkt.get("outcomes", []):
+                            if out.get("name") == "Over" and float(out.get("point", 0)) == 2.5:
+                                pr = float(out.get("price", 0))
+                                if not q_o25 or pr > q_o25:
+                                    q_o25 = pr
+            mappa_quote[chiave_match] = {"1": q_h, "X": q_d, "2": q_a, "O25": q_o25}
+    except Exception:
+        pass
+    return mappa_quote
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def analisi_profonda_partita_gemini(api_key, dati_match_testo, partita, giocata_suggerita, quota):
     if not api_key:
-        return "⚠️ Inserisci la tua API Key gratuita di Google AI Studio nella barra laterale per sbloccare l'analisi profonda di Gemini."
+        return "⚠️ Inserisci la tua API Key gratuita di Google AI Studio nella barra laterale."
     try:
         client = genai.Client(api_key=api_key)
         prompt = f"""Sei un analista professionista di scommesse sportive e modelli quantitativi.
 Analizza questa partita in modo lucido, approfondito e concreto in italiano:
 
 PARTITA: {partita}
-MERCATO PROPOSTO: {giocata_suggerita} (Quota stimata ~{quota})
+MERCATO PROPOSTO: {giocata_suggerita} (Quota ~{quota})
 DATI STATISTICI REALI:
 {dati_match_testo}
 
@@ -80,13 +169,41 @@ Struttura la risposta esattamente in 4 punti brevi e chiari:
 4. **Fattori di Rischio:** L'unico scenario concreto che potrebbe far saltare il pronostico."""
 
         resp = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
             config=types.GenerateContentConfig(temperature=0.35),
         )
         return resp.text or "Nessuna risposta generata."
     except Exception as e:
         return f"⚠️ Errore chiamata Gemini IA: {e}"
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def analisi_schedina_gemini(api_key, nome_schedina, elenco_eventi_testo, quota_tot, prob_comb):
+    if not api_key:
+        return "⚠️ Inserisci la tua API Key gratuita nella barra laterale per attivare il commento IA sulla schedina."
+    try:
+        client = genai.Client(api_key=api_key)
+        prompt = f"""Sei un tipster professionista e analista di gestione del rischio.
+Valuta questa schedina proposta dal sistema in italiano, in modo diretto e trasparente:
+
+TIPO SCHEDINA: {nome_schedina}
+QUOTA TOTALE: ~{quota_tot:.2f} | PROBABILITÀ COMBINATA STIMATA: {prob_comb:.1f}%
+EVENTI INSERITI:
+{elenco_eventi_testo}
+
+Rispondi in 3 punti chiari e sintetici:
+1. **Perché questa combinazione ha senso:** Logica tecnica e coerenza delle quote scelte.
+2. **L'evento più solido (Banca):** Quale pronostico della bolletta offre le garanzie maggiori e perché.
+3. **L'anello più delicato (Rischio):** Quale evento richiede più attenzione e perché."""
+
+        resp = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.35),
+        )
+        return resp.text or "Nessuna risposta generata."
+    except Exception as e:
+        return f"⚠️ Errore Gemini IA: {e}"
 
 def domanda_diretta_gemini(api_key, partita, dati_match_testo, domanda_utente):
     if not api_key:
@@ -99,7 +216,7 @@ PARTITA: {partita}
 DATI DISPONIBILI: {dati_match_testo}
 DOMANDA UTENTE: {domanda_utente}"""
         resp = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
             config=types.GenerateContentConfig(temperature=0.4),
         )

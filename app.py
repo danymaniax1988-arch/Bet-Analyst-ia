@@ -12,6 +12,7 @@ from dati_motore import (
 )
 from schedine_view import mostra_generatore_schedine, mostra_sala_analisi
 from registro import mostra_registro, aggiungi_da_autopilot
+from ia_analista import box_chiave_sidebar
 
 icona_pagina = "logo.png" if os.path.exists("logo.png") else "🔥"
 
@@ -132,7 +133,7 @@ st.html(f"""
 <div style="background: linear-gradient(90deg, #3b0000 0%, #b30000 30%, #e01b1b 50%, #b30000 70%, #3b0000 100%); padding: 20px 18px; border-radius: 14px; border: 2px solid #FFB800; box-shadow: 0 8px 30px rgba(224, 27, 27, 0.55); text-align: center; margin-bottom: 14px;">
     {img_html}
     <h1 style="color: #FFFFFF; margin: 0; font-size: 28px; letter-spacing: 1px; text-shadow: 0 2px 8px rgba(0,0,0,0.85);">🔥 BET ANALYST IA — DIRETTA, ANALISI &amp; SCHEDINE</h1>
-    <p style="color: #FFE066; margin: 6px 0 0 0; font-weight: bold; font-size: 14px;">Palinsesto Live 21 Campionati &amp; NBA • Raddoppio Progressivo • Corner, Cartellini &amp; Props</p>
+    <p style="color: #FFE066; margin: 6px 0 0 0; font-weight: bold; font-size: 14px;">Palinsesto Live 21 Campionati &amp; NBA • Gemini 2.5 Flash IA • Raddoppio Progressivo &amp; Value Bet</p>
 </div>
 """)
 VOCI_MENU = [
@@ -172,6 +173,9 @@ if VOCI_MENU.index(scelta_sb) != st.session_state["pagina_idx"]:
     st.session_state["pagina_idx"] = VOCI_MENU.index(scelta_sb)
     st.rerun()
 
+st.sidebar.html('<div style="height:2px; background:linear-gradient(90deg,transparent,#00D4FF,#FFB800,#E61919,transparent); margin:10px 0;"></div>')
+
+box_chiave_sidebar()
 st.sidebar.html('<div style="height:2px; background:linear-gradient(90deg,transparent,#00D4FF,#FFB800,#E61919,transparent); margin:10px 0;"></div>')
 
 st.sidebar.markdown("### 🛡️ Raddoppio Progressivo")
@@ -267,11 +271,11 @@ if idx_att == 0:
                     ris_col = "#FFB800"
 
                 righe_match_html += f"""
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 12px; margin-bottom:6px; background:linear-gradient(90deg, rgba(16,38,76,0.95) 0%, rgba(10,24,52,0.95) 100%); border-left:4px solid #00E5FF; border-radius:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 14px; margin-bottom:7px; background:linear-gradient(90deg, rgba(16,38,76,0.95) 0%, rgba(10,24,52,0.95) 100%); border-left:4px solid #00E5FF; border-radius:8px;">
                     <div style="min-width:95px;">{badge_html}</div>
                     <div style="flex:1; text-align:center; font-size:20px; letter-spacing:0.5px; color:#FFFFFF;">
                         <strong>{m['Casa']}</strong> &nbsp;
-                        <span style="background:#061024; border:1px solid #FFB800; color:{ris_col}; padding:2px 10px; border-radius:6px; font-weight:bold; font-size:14px;">{m['Risultato']}</span>
+                        <span style="background:#061024; border:1px solid #FFB800; color:{ris_col}; padding:3px 12px; border-radius:6px; font-weight:bold; font-size:16px;">{m['Risultato']}</span>
                         &nbsp; <strong>{m['Ospite']}</strong>
                     </div>
                     <div style="min-width:90px; text-align:right; font-size:12px; color:#FFE066; font-weight:bold;">{m['DettaglioStato']}</div>
@@ -280,7 +284,7 @@ if idx_att == 0:
 
             st.html(f"""
             <div style="background:linear-gradient(145deg, #0b1c3a, #071329); border:1px solid #FFB800; border-radius:12px; padding:14px; margin-bottom:14px; box-shadow:0 4px 18px rgba(0,0,0,0.5);">
-                <div style="font-size:17px; font-weight:bold; color:#FFD700; border-bottom:1px solid rgba(255,184,0,0.35); padding-bottom:6px; margin-bottom:10px;">
+                <div style="font-size:18px; font-weight:bold; color:#FFD700; border-bottom:1px solid rgba(255,184,0,0.35); padding-bottom:6px; margin-bottom:10px;">
                     {camp} <span style="font-size:13px; color:#00E5FF;">({len(grp)} partite)</span>
                 </div>
                 {righe_match_html}

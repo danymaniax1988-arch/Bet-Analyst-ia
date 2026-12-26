@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 from scipy.stats import poisson, norm
 from nba_api.stats.endpoints import leaguedashteamstats, leaguedashplayerstats, scoreboardv2
+from ia_analista import carica_chiave_odds, scarica_quote_reali_sport
 
 DOMINIO_FD = "https://" + "www.football-data.co.uk"
 BASE_FD = DOMINIO_FD + "/mmz4281/2627/"
@@ -34,6 +35,30 @@ CAMPIONATI_CONFIG = {
     "🇪🇺 Champions League": {"espn": "uefa.champions", "fd": ""},
     "🇪🇺 Europa League": {"espn": "uefa.europa", "fd": ""},
     "🇪🇺 Conference League": {"espn": "uefa.europa.conf", "fd": ""},
+}
+
+ODDS_SPORT_MAP = {
+    "🇮🇹 Serie A": "soccer_italy_serie_a",
+    "🇮🇹 Serie B": "soccer_italy_serie_b",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League": "soccer_epl",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship": "soccer_efl_champ",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 League One": "soccer_england_league1",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 League Two": "soccer_england_league2",
+    "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scottish Premiership": "soccer_spl",
+    "🇪🇸 La Liga": "soccer_spain_la_liga",
+    "🇪🇸 La Liga 2": "soccer_spain_segunda_division",
+    "🇩🇪 Bundesliga": "soccer_germany_bundesliga",
+    "🇩🇪 2. Bundesliga": "soccer_germany_bundesliga2",
+    "🇫🇷 Ligue 1": "soccer_france_ligue_one",
+    "🇫🇷 Ligue 2": "soccer_france_ligue_two",
+    "🇳🇱 Eredivisie": "soccer_netherlands_eredivisie",
+    "🇵🇹 Liga Portugal": "soccer_portugal_primeira_liga",
+    "🇧🇪 Pro League": "soccer_belgium_first_div",
+    "🇹🇷 Super Lig": "soccer_turkey_super_league",
+    "🇬🇷 Super League Grecia": "soccer_greece_super_league",
+    "🇪🇺 Champions League": "soccer_uefa_champs_league",
+    "🇪🇺 Europa League": "soccer_uefa_europa_league",
+    "🇪🇺 Conference League": "soccer_uefa_europa_conference_league",
 }
 
 ALIAS_SQUADRE = {
@@ -72,7 +97,6 @@ def scarica_storico_fd(codice_fd):
     except Exception:
         pass
     return pd.DataFrame()
-
 def _fetch_espn_calcio_singolo(args):
     nome_lega, cfg, g_param, g_dt, etichetta_giorno = args
     trovati = []
@@ -295,22 +319,22 @@ def _analizza_singolo_match_calcio(ev, df_fd, quota_minima):
         (f"2 ({ospite})", p2, 2.25),
         (f"Doppia Chance 1X ({casa})", p1x, 1.40),
         (f"Doppia Chance X2 ({ospite})", px2, 1.45),
-        ("Multigol Partita 2-4", mg_2_4, 1.55),
+        ("Multigol Partita 2-4", mg_2_4, 1.58),
         (f"Multigol Squadra Casa 1-3 ({casa})", mg_c_13, 1.42),
-        (f"Multigol Squadra Casa 2-4 ({casa})", mg_c_24, 2.00),
-        (f"Multigol Squadra Ospite 1-3 ({ospite})", mg_o_13, 1.50),
+        (f"Multigol Squadra Casa 2-4 ({casa})", mg_c_24, 2.05),
+        (f"Multigol Squadra Ospite 1-3 ({ospite})", mg_o_13, 1.52),
         ("Gol (GG)", gg, 1.85),
-        ("Over 2.5 Gol", o25, 1.90),
+        ("Over 2.5 Gol", o25, 1.92),
         ("Combo 1 + Over 1.5", c_1_o15, 2.20),
-        ("Combo Gol + Over 2.5", c_gg_o25, 2.30),
+        ("Combo Gol + Over 2.5", c_gg_o25, 2.35),
         ("Over 8.5 Calci d'Angolo", p_corner_85, 1.75),
         ("Over 3.5 Cartellini", p_cards_35, 1.78),
     ]
 
-    solidi, bomba_cand = [], []
+    prudenti, valore_alto = [], []
     for giocata, prob, q_base in mercati:
         q_equa = round(100.0 / max(prob, 1.0), 2)
-        q_mkt = max(q_base, round(q_equa * 1.05, 2))
+        q_mkt = max(q_base, round(q_equa * 1.06, 2))
         edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
         item = {
             "Sport": ev["Campionato"],
@@ -324,28 +348,73 @@ def _analizza_singolo_match_calcio(ev, df_fd, quota_minima):
             "Edge %": edge,
             "Motivazione Tecnica IA": spiegazione_pro
         }
-        if prob >= 58.0 and q_mkt >= max(quota_minima, 1.35) and edge >= 1.0:
-            solidi.append(item)
-        elif 46.0 <= prob < 58.0 and q_mkt >= 1.80 and edge >= 0.0:
-            bomba_cand.append(item)
+        if prob >= 60.0 and 1.38 <= q_mkt < 1.68 and edge >= 1.5:
+            prudenti.append(item)
+        elif prob >= 47.0 and q_mkt >= 1.68 and edge >= 1.5:
+            valore_alto.append(item)
 
-    scelti = sorted(solidi, key=lambda x: x["Probabilità IA %"], reverse=True)[:2]
-    if bomba_cand:
-        scelti.append(sorted(bomba_cand, key=lambda x: x["Probabilità IA %"], reverse=True)[0])
+    scelti = []
+    if prudenti:
+        scelti.append(sorted(prudenti, key=lambda x: x["Edge %"], reverse=True)[0])
+    if valore_alto:
+        scelti.extend(sorted(valore_alto, key=lambda x: x["Edge %"], reverse=True)[:2])
     return scelti
 
 @st.cache_data(ttl=1800)
 def genera_pronostici_calcio_potenziato(quota_minima=1.38):
     pal = scarica_palinsesto_espn_calcio()
     da_giocare = [e for e in pal if e["Stato"] == "pre"]
+    chiave_odds = carica_chiave_odds()
+    quote_reali_cache = {}
+    if chiave_odds:
+        leghe_attive = {e["Campionato"] for e in da_giocare[:45]}
+        for lg in leghe_attive:
+            sk = ODDS_SPORT_MAP.get(lg, "")
+            if sk:
+                quote_reali_cache[lg] = scarica_quote_reali_sport(chiave_odds, sk)
+
     risultati = []
     cache_fd = {}
     for ev in da_giocare[:45]:
         cod = ev["CodiceFD"]
         if cod not in cache_fd:
             cache_fd[cod] = scarica_storico_fd(cod)
-        risultati.extend(_analizza_singolo_match_calcio(ev, cache_fd[cod], quota_minima))
+        pron_match = _analizza_singolo_match_calcio(ev, cache_fd[cod], quota_minima)
+
+        q_dict = quote_reali_cache.get(ev["Campionato"], {})
+        q_match = None
+        c_low, o_low = ev["Casa"].lower(), ev["Ospite"].lower()
+        for k_m, val_q in q_dict.items():
+            h_k, a_k = k_m.split("|")
+            if (c_low[:5] in h_k or h_k[:5] in c_low) and (o_low[:5] in a_k or a_k[:5] in o_low):
+                q_match = val_q
+                break
+
+        for p_item in pron_match:
+            if q_match:
+                g_txt = p_item["Giocata IA Consigliata"]
+                q_reale = None
+                if g_txt.startswith("1 (") and q_match.get("1"):
+                    q_reale = q_match["1"]
+                elif g_txt.startswith("2 (") and q_match.get("2"):
+                    q_reale = q_match["2"]
+                elif g_txt == "Over 2.5 Gol" and q_match.get("O25"):
+                    q_reale = q_match["O25"]
+                elif g_txt.startswith("Doppia Chance 1X") and q_match.get("1") and q_match.get("X"):
+                    q_reale = round(1.0 / (1.0 / q_match["1"] + 1.0 / q_match["X"]), 2)
+                elif g_txt.startswith("Doppia Chance X2") and q_match.get("2") and q_match.get("X"):
+                    q_reale = round(1.0 / (1.0 / q_match["2"] + 1.0 / q_match["X"]), 2)
+
+                if q_reale and q_reale >= 1.25:
+                    p_item["Quota Bookmaker"] = round(float(q_reale), 2)
+                    edge_r = round((p_item["Probabilità IA %"] / 100.0 * q_reale - 1.0) * 100, 1)
+                    p_item["Edge %"] = edge_r
+                    p_item["Stato Valore"] = f"💎 REALE ({edge_r:+.1f}%)"
+
+            risultati.append(p_item)
+
     return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)
+
 @st.cache_data(ttl=1800)
 def genera_pronostici_nba_potenziato(quota_minima=1.38):
     risultati = []
