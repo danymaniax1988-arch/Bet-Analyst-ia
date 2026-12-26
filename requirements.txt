@@ -4,3 +4,4 @@ numpy
 requests
 scipy
 nba_api
+google-genai
