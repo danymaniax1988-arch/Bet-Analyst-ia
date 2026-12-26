@@ -101,7 +101,6 @@ def box_chiave_sidebar():
                 salva_chiave_odds(ko_in)
                 st.toast("✅ Quote reali bookmaker attivate!", icon="💹")
                 st.rerun()
-
 @st.cache_data(ttl=3600, show_spinner=False)
 def scarica_quote_reali_sport(api_key, sport_key):
     if not api_key or not sport_key:
@@ -234,3 +233,8 @@ DOMANDA UTENTE: {domanda_utente}"""
         resp = client.models.generate_content(
             model="gemini-3.5-flash-lite",
             contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.4),
+        )
+        return resp.text or "Nessuna risposta."
+    except Exception as e:
+        return f"⚠️ Errore: {e}"

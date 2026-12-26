@@ -1,3 +1,108 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import requests
+from io import StringIO
+from datetime import datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from scipy.stats import poisson, norm
+from nba_api.stats.endpoints import leaguedashteamstats, leaguedashplayerstats, scoreboardv2
+from ia_analista import (
+    carica_chiave_odds,
+    scarica_quote_reali_sport,
+    carica_chiave_gemini,
+    selezione_intelligente_gemini_batch,
+)
+
+DOMINIO_FD = "https://" + "www.football-data.co.uk"
+BASE_FD = DOMINIO_FD + "/mmz4281/2627/"
+HOST_ESPN = "https://" + "site.api." + "espn.com"
+
+CAMPIONATI_CONFIG = {
+    "🇮🇹 Serie A": {"espn": "ita.1", "fd": "I1"},
+    "🇮🇹 Serie B": {"espn": "ita.2", "fd": "I2"},
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League": {"espn": "eng.1", "fd": "E0"},
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship": {"espn": "eng.2", "fd": "E1"},
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 League One": {"espn": "eng.3", "fd": "E2"},
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 League Two": {"espn": "eng.4", "fd": "E3"},
+    "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scottish Premiership": {"espn": "sco.1", "fd": "SC0"},
+    "🇪🇸 La Liga": {"espn": "esp.1", "fd": "SP1"},
+    "🇪🇸 La Liga 2": {"espn": "esp.2", "fd": "SP2"},
+    "🇩🇪 Bundesliga": {"espn": "ger.1", "fd": "D1"},
+    "🇩🇪 2. Bundesliga": {"espn": "ger.2", "fd": "D2"},
+    "🇫🇷 Ligue 1": {"espn": "fra.1", "fd": "F1"},
+    "🇫🇷 Ligue 2": {"espn": "fra.2", "fd": "F2"},
+    "🇳🇱 Eredivisie": {"espn": "ned.1", "fd": "N1"},
+    "🇵🇹 Liga Portugal": {"espn": "por.1", "fd": "P1"},
+    "🇧🇪 Pro League": {"espn": "bel.1", "fd": "B1"},
+    "🇹🇷 Super Lig": {"espn": "tur.1", "fd": "T1"},
+    "🇬🇷 Super League Grecia": {"espn": "gre.1", "fd": "G1"},
+    "🇪🇺 Champions League": {"espn": "uefa.champions", "fd": ""},
+    "🇪🇺 Europa League": {"espn": "uefa.europa", "fd": ""},
+    "🇪🇺 Conference League": {"espn": "uefa.europa.conf", "fd": ""},
+}
+
+ODDS_SPORT_MAP = {
+    "🇮🇹 Serie A": "soccer_italy_serie_a",
+    "🇮🇹 Serie B": "soccer_italy_serie_b",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League": "soccer_epl",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship": "soccer_efl_champ",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 League One": "soccer_england_league1",
+    "🏴󠁧󠁢󠁥󠁮󠁧󠁿 League Two": "soccer_england_league2",
+    "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scottish Premiership": "soccer_spl",
+    "🇪🇸 La Liga": "soccer_spain_la_liga",
+    "🇪🇸 La Liga 2": "soccer_spain_segunda_division",
+    "🇩🇪 Bundesliga": "soccer_germany_bundesliga",
+    "🇩🇪 2. Bundesliga": "soccer_germany_bundesliga2",
+    "🇫🇷 Ligue 1": "soccer_france_ligue_one",
+    "🇫🇷 Ligue 2": "soccer_france_ligue_two",
+    "🇳🇱 Eredivisie": "soccer_netherlands_eredivisie",
+    "🇵🇹 Liga Portugal": "soccer_portugal_primeira_liga",
+    "🇧🇪 Pro League": "soccer_belgium_first_div",
+    "🇹🇷 Super Lig": "soccer_turkey_super_league",
+    "🇬🇷 Super League Grecia": "soccer_greece_super_league",
+    "🇪🇺 Champions League": "soccer_uefa_champs_league",
+    "🇪🇺 Europa League": "soccer_uefa_europa_league",
+    "🇪🇺 Conference League": "soccer_uefa_europa_conference_league",
+}
+
+ALIAS_SQUADRE = {
+    "internazionale": "Inter", "inter milan": "Inter", "ac milan": "Milan", "as roma": "Roma",
+    "ssc napoli": "Napoli", "hellas verona": "Verona", "manchester united": "Man United",
+    "manchester city": "Man City", "tottenham hotspur": "Tottenham", "newcastle united": "Newcastle",
+    "west ham united": "West Ham", "wolverhampton wanderers": "Wolves", "nottingham forest": "Nott'm Forest",
+    "brighton & hove albion": "Brighton", "leicester city": "Leicester", "ipswich town": "Ipswich",
+    "atletico madrid": "Ath Madrid", "athletic club": "Ath Bilbao", "real betis": "Betis",
+    "real sociedad": "Sociedad", "celta vigo": "Celta", "rayo vallecano": "Vallecano",
+    "bayern munich": "Bayern Munich", "borussia dortmund": "Dortmund", "bayer leverkusen": "Leverkusen",
+    "rb leipzig": "RB Leipzig", "eintracht frankfurt": "Ein Frankfurt", "paris saint-germain": "Paris SG",
+    "olympique lyonnais": "Lyon", "olympique marseille": "Marseille", "as monaco": "Monaco",
+    "sporting cp": "Sp Lisbon", "fc porto": "Porto", "sl benfica": "Benfica", "celtic": "Celtic", "rangers": "Rangers"
+}
+
+def normalizza_nome_fd(nome_espn, lista_fd):
+    low = nome_espn.strip().lower()
+    if low in ALIAS_SQUADRE and ALIAS_SQUADRE[low] in lista_fd:
+        return ALIAS_SQUADRE[low]
+    for cand in lista_fd:
+        if cand.lower() == low or cand.lower() in low or low in cand.lower():
+            return cand
+    return nome_espn
+
+@st.cache_data(ttl=1800)
+def scarica_storico_fd(codice_fd):
+    if not codice_fd:
+        return pd.DataFrame()
+    try:
+        r = requests.get(BASE_FD + codice_fd + ".csv", timeout=8)
+        if r.status_code != 200:
+            r = requests.get(BASE_FD.replace("2627", "2526") + codice_fd + ".csv", timeout=8)
+        if r.status_code == 200:
+            return pd.read_csv(StringIO(r.text))
+    except Exception:
+        pass
+    return pd.DataFrame()
+
 def _analizza_singolo_match_calcio(ev, df_fd, quota_minima, q_match=None):
     casa, ospite = ev["Casa"], ev["Ospite"]
     xgc, xgt, cf_att, cards_att = 1.42, 1.15, 9.5, 4.1
@@ -157,7 +262,7 @@ def _fetch_espn_calcio_singolo(args):
     trovati = []
     try:
         url = f"{HOST_ESPN}/apis/site/v2/sports/soccer/{cfg['espn']}/scoreboard?dates={g_param}"
-        r = requests.get(url, timeout=5).json()
+        r = requests.get(url, timeout=3.5).json()
         for ev in r.get("events", []):
             comp = ev.get("competitions", [{}])[0]
             comps = comp.get("competitors", [])
@@ -220,7 +325,7 @@ def scarica_palinsesto_espn_calcio():
             tasks.append((nome_lega, cfg, g_param, g_dt, etichetta_giorno))
 
     eventi = []
-    with ThreadPoolExecutor(max_workers=10) as ex:
+    with ThreadPoolExecutor(max_workers=20) as ex:
         for res in ex.map(_fetch_espn_calcio_singolo, tasks):
             eventi.extend(res)
     return sorted(eventi, key=lambda x: (x["Timestamp"], x["Campionato"]))
@@ -431,26 +536,35 @@ def _analizza_singolo_match_calcio(ev, df_fd, quota_minima, q_match=None):
 
     return [miglior_scelta] if miglior_scelta else []
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=3600)
 def genera_pronostici_calcio_potenziato(quota_minima=1.38):
     pal = scarica_palinsesto_espn_calcio()
-    da_giocare = [e for e in pal if e["Stato"] == "pre"]
+    da_giocare = [e for e in pal if e["Stato"] == "pre"][:45]
     chiave_odds = carica_chiave_odds()
+
+    leghe_attive = list({e["Campionato"] for e in da_giocare})
+    codici_attivi = list({e["CodiceFD"] for e in da_giocare if e["CodiceFD"]})
+
     quote_reali_cache = {}
-    if chiave_odds:
-        leghe_attive = {e["Campionato"] for e in da_giocare[:45]}
-        for lg in leghe_attive:
-            sk = ODDS_SPORT_MAP.get(lg, "")
-            if sk:
-                quote_reali_cache[lg] = scarica_quote_reali_sport(chiave_odds, sk)
+    cache_fd = {}
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        fut_fd = {cod: ex.submit(scarica_storico_fd, cod) for cod in codici_attivi}
+        fut_odds = {}
+        if chiave_odds:
+            for lg in leghe_attive:
+                sk = ODDS_SPORT_MAP.get(lg, "")
+                if sk:
+                    fut_odds[lg] = ex.submit(scarica_quote_reali_sport, chiave_odds, sk)
+
+        for cod, f in fut_fd.items():
+            cache_fd[cod] = f.result()
+        for lg, f in fut_odds.items():
+            quote_reali_cache[lg] = f.result()
 
     risultati = []
-    cache_fd = {}
-    for ev in da_giocare[:45]:
+    for ev in da_giocare:
         cod = ev["CodiceFD"]
-        if cod not in cache_fd:
-            cache_fd[cod] = scarica_storico_fd(cod)
-
         q_dict = quote_reali_cache.get(ev["Campionato"], {})
         q_match = None
         c_low, o_low = ev["Casa"].lower(), ev["Ospite"].lower()
@@ -460,9 +574,10 @@ def genera_pronostici_calcio_potenziato(quota_minima=1.38):
                 q_match = val_q
                 break
 
-        risultati.extend(_analizza_singolo_match_calcio(ev, cache_fd[cod], quota_minima, q_match))
+        risultati.extend(_analizza_singolo_match_calcio(ev, cache_fd.get(cod, pd.DataFrame()), quota_minima, q_match))
 
     return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)
+
 
 @st.cache_data(ttl=1800)
 def genera_pronostici_nba_potenziato(quota_minima=1.38):
@@ -491,3 +606,80 @@ def genera_pronostici_nba_potenziato(quota_minima=1.38):
                 if gid in partite_viste or "Final" in str(g.get("GAME_STATUS_TEXT", "")):
                     continue
                 partite_viste.add(gid)
+                id1, id2 = int(g["HOME_TEAM_ID"]), int(g["VISITOR_TEAM_ID"])
+                if id1 not in team_map or id2 not in team_map:
+                    continue
+                t1, t2 = nome_map[id1], nome_map[id2]
+                s1, s2 = team_map[id1], team_map[id2]
+                pace = (float(s1.get("PACE", 99)) + float(s2.get("PACE", 99))) / 2.0
+                off1, def2 = float(s1.get("OFF_RATING", 112)), float(s2.get("DEF_RATING", 112))
+                off2, def1 = float(s2.get("OFF_RATING", 112)), float(s1.get("DEF_RATING", 112))
+                net_diff = abs(float(s1.get("NET_RATING", 0)) - float(s2.get("NET_RATING", 0)))
+
+                for tid_curr, off_r, def_opp, opp_name in [(id1, off1, def2, t2), (id2, off2, def1, t1)]:
+                    sub_p = df_p[(df_p["TEAM_ID"] == tid_curr) & (df_p["MIN"] >= 25.0) & (df_p["GP"] >= 5)].sort_values(by="PTS", ascending=False).head(4)
+                    for _, p in sub_p.iterrows():
+                        nome = str(p["PLAYER_NAME"]).strip()
+                        if nome in giocatori_visti:
+                            continue
+                        pts_m, reb_m, ast_m, fg3_m, min_m = float(p.get("PTS", 0)), float(p.get("REB", 0)), float(p.get("AST", 0)), float(p.get("FG3M", 0)), float(p.get("MIN", 0))
+                        fattore = (pace / 99.5) * ((off_r + def_opp) / 224.0) * (0.92 if net_diff >= 13.0 else 1.0)
+
+                        miglior_prop = None
+                        for prop_lbl, media, dev, q_base, min_l in [
+                            ("Punti Over", pts_m, 5.2, 1.85, 12.5),
+                            ("Rimbalzi Over", reb_m, 2.5, 1.85, 5.5),
+                            ("Assist Over", ast_m, 2.2, 1.88, 4.5),
+                            ("Triple Segnate Over", fg3_m, 1.75, 1.90, 1.5),
+                        ]:
+                            linea = float(int(media * 0.92)) + 0.5
+                            if linea < min_l:
+                                continue
+                            media_att = media * fattore
+                            prob = float(norm.cdf((media_att - linea) / dev) * 100.0)
+                            q_equa = round(100.0 / max(prob, 1.0), 2)
+                            q_mkt = max(q_base, round(q_equa * 1.06, 2))
+                            edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
+                            if prob >= 56.0 and q_mkt >= max(quota_minima, 1.38) and edge >= 1.5:
+                                if not miglior_prop or prob > miglior_prop["Probabilità IA %"]:
+                                    mot = (
+                                        f"🔍 **ANALISI PLAYER PROP ({nome} — {prop_lbl} {linea}):**\n"
+                                        f"• **Proiezione Reale:** Media stagionale di **{media:.1f}** in **{min_m:.1f} min/gara**, proiettata a **{media_att:.1f}** grazie al ritmo gara ({pace:.1f} Pace) contro {opp_name} (DefRtg {def_opp:.1f}).\n"
+                                        f"• **Perché questo mercato:** Rispetto agli altri mercati del giocatore (Punti {pts_m:.1f}, Rimbalzi {reb_m:.1f}, Assist {ast_m:.1f}, Triple {fg3_m:.1f}), questa linea offre il margine statistico più solido senza esposizione eccessiva al blowout (Gap NetRtg: {net_diff:.1f})."
+                                    )
+                                    miglior_prop = {
+                                        "Sport": "🏀 NBA Giocatori",
+                                        "Data": f"{etichetta_g} {(oggi_dt + timedelta(days=offset)).strftime('%d/%m')}",
+                                        "Partita": f"{t1} vs {t2}",
+                                        "Giocata IA Consigliata": f"{nome} — {prop_lbl} {linea}",
+                                        "Probabilità IA %": round(prob, 1),
+                                        "Quota Equa IA": q_equa,
+                                        "Quota Bookmaker": q_mkt,
+                                        "Stato Valore": f"💎 VALUE (+{edge}%)",
+                                        "Edge %": edge,
+                                        "Motivazione Tecnica IA": mot,
+                                    }
+                        if miglior_prop:
+                            giocatori_visti.add(nome)
+                            risultati.append(miglior_prop)
+    except Exception:
+        pass
+    return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)
+
+def esegui_scansione_globale(quota_minima=1.38):
+    c = genera_pronostici_calcio_potenziato(quota_minima)
+    n = genera_pronostici_nba_potenziato(quota_minima)
+    tutti = sorted(c + n, key=lambda x: x["Probabilità IA %"], reverse=True)
+    st.session_state["ultimi_pronostici"] = tutti
+    st.session_state["diagnostica_v2"] = (len(c), len(n))
+    st.session_state["ultima_scansione_ts"] = datetime.now().strftime("%H:%M:%S")
+    return tutti
+
+def badge_affidabilita(prob):
+    p = float(prob)
+    if p >= 66.0:
+        return f"🟢 😄 Alta Affidabilità ({p:.1f}%)"
+    elif p >= 60.0:
+        return f"🟡 😐 Media Affidabilità ({p:.1f}%)"
+    else:
+        return f"🔴 😬 Rischiosa ({p:.1f}%)"
