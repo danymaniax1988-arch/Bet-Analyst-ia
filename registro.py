@@ -24,6 +24,16 @@ def salva_registro(df):
     df.to_csv(FILE_REGISTRO, index=False)
 
 
+def svuota_registro():
+    df_vuoto = pd.DataFrame(columns=["Data", "Sport", "Partita", "Giocata", "Quota", "Puntata (€)", "Esito", "Profitto (€)"])
+    salva_registro(df_vuoto)
+    if os.path.exists("storico_giocate.csv"):
+        try:
+            os.remove("storico_giocate.csv")
+        except Exception:
+            pass
+
+
 def aggiungi_da_autopilot(sport, partita, giocata, quota, puntata=5.0):
     df = carica_registro()
     oggi = datetime.now().strftime("%Y-%m-%d")
@@ -48,14 +58,16 @@ def aggiungi_da_autopilot(sport, partita, giocata, quota, puntata=5.0):
 def classifica_mercato(row):
     s = str(row["Sport"])
     g = str(row["Giocata"])
-    if "Sistema Integrale" in s:
-        return "📐 Sistemi Integrali"
     if "Poker Over" in s:
         return "🔥 Poker Over 2.5"
     if "Bomba" in s:
-        return "💣 La Bomba"
-    if "Custom" in s or "Multipla" in s:
-        return "🛠️ Multiple Su Misura"
+        return "💣 Bomba delle X"
+    if "Cluster" in s:
+        return "🎯 Cluster Risultati"
+    if "1° Tempo" in s or "1T" in g:
+        return "⚡ Over 0.5 1° Tempo"
+    if "Sotto-Quota" in s:
+        return "💎 Sotto-Quota IA"
     if "Combo" in g:
         return "⚽ Calcio Combo"
     if "Multigol" in g:
@@ -64,11 +76,7 @@ def classifica_mercato(row):
         return "⚽ Calcio Doppia Chance"
     if "Over" in g or "Gol" in g:
         return "⚽ Calcio Over / Gol"
-    if "Angolo" in g or "Cartellini" in g:
-        return "🚩 Corner & Cartellini"
     return "⚽ Calcio 1X2"
-
-
 def verifica_esiti_automatici(df):
     aggiornati = 0
     in_attesa = df[df["Esito"] == "In Attesa"]
@@ -120,9 +128,9 @@ def verifica_esiti_automatici(df):
                     vinta = (2 <= tot <= 4)
                 elif "Multigol Partita 2-5" in giocata:
                     vinta = (2 <= tot <= 5)
-                elif "Multigol Squadra Casa 1-3" in giocata:
+                elif "Multigol Casa 1-3" in giocata:
                     vinta = (1 <= hg <= 3)
-                elif "Multigol Squadra Ospite 1-3" in giocata:
+                elif "Multigol Ospite 1-3" in giocata:
                     vinta = (1 <= ag <= 3)
 
                 if vinta is not None:
@@ -139,16 +147,24 @@ def mostra_registro():
     st.subheader("📊 REGISTRO STORICO, ROI & RESA PER MERCATO")
     df = carica_registro()
 
-    if st.button("🔄 Verifica Risultati Automaticamente (19 Leghe Europee)", type="primary", use_container_width=True):
+    col_top1, col_top2 = st.columns([3, 1])
+    if col_top1.button("🔄 Verifica Risultati Automaticamente (19 Leghe Europee)", type="primary", use_container_width=True):
         with st.spinner("Controllo referti ufficiali..."):
             df, n_agg = verifica_esiti_automatici(df)
         if n_agg > 0:
             st.success(f"✅ Aggiornati **{n_agg}** referti ufficiali!")
         else:
-            st.info("Nessun nuovo referto concluso trovato al momento (per multiple o leghe extra puoi aggiornare l'esito nella tabella qui sotto).")
+            st.info("Nessun nuovo referto concluso trovato al momento.")
+
+    with col_top2.popover("🗑️ Svuota Registro", use_container_width=True):
+        st.warning("Sei sicuro di voler eliminare tutte le giocate salvate?")
+        if st.button("✅ Sì, cancella tutto", type="primary", use_container_width=True, key="btn_conferma_reset_reg"):
+            svuota_registro()
+            st.toast("🗑️ Registro svuotato con successo!", icon="✅")
+            st.rerun()
 
     if df.empty:
-        st.info("Il Registro è vuoto. Vai su **⚡ AUTO-PILOT** o **🎟️ SCHEDINE** per salvare i tuoi pronostici e monitorare l'affidabilità reale!")
+        st.info("Il Registro è vuoto. Salva i tuoi pronostici dai **5 Modelli IA** per monitorare il rendimento reale!")
         return
 
     validi = df[df["Esito"].isin(["Vinta", "Persa"])]
