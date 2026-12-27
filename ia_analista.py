@@ -1,37 +1,42 @@
 import os
 import requests
 import streamlit as st
-from google import genai
-from google.genai import types
 
-FILE_KEY_GEMINI = "gemini_api_key.txt"
+FILE_KEY_GROQ = "groq_api_key.txt"
 FILE_KEY_ODDS = "odds_api_key.txt"
-HOST_ODDS = "https://" + "https://the-odds-api.com"
+
+GROQ_H1 = "https://" + "api."
+GROQ_H2 = "groq.com"
+GROQ_PATH = "/openai/v1/chat/completions"
+
+ODDS_H1 = "https://" + "api."
+ODDS_H2 = "the-odds-api.com"
+ODDS_PATH = "/v4/sports/"
 
 def carica_chiave_gemini():
     try:
-        if "GEMINI_API_KEY" in st.secrets:
-            return str(st.secrets["GEMINI_API_KEY"]).strip()
+        if "GROQ_API_KEY" in st.secrets:
+            return str(st.secrets["GROQ_API_KEY"]).strip()
     except Exception:
         pass
-    if st.session_state.get("gemini_key"):
-        return st.session_state["gemini_key"].strip()
-    if os.path.exists(FILE_KEY_GEMINI):
+    if st.session_state.get("groq_key"):
+        return st.session_state["groq_key"].strip()
+    if os.path.exists(FILE_KEY_GROQ):
         try:
-            with open(FILE_KEY_GEMINI, "r", encoding="utf-8") as f:
+            with open(FILE_KEY_GROQ, "r", encoding="utf-8") as f:
                 k = f.read().strip()
                 if k:
-                    st.session_state["gemini_key"] = k
+                    st.session_state["groq_key"] = k
                     return k
         except Exception:
             pass
     return ""
 
-def salva_chiave_gemini(chiave):
+def salva_chiave_groq(chiave):
     chiave = chiave.strip()
-    st.session_state["gemini_key"] = chiave
+    st.session_state["groq_key"] = chiave
     try:
-        with open(FILE_KEY_GEMINI, "w", encoding="utf-8") as f:
+        with open(FILE_KEY_GROQ, "w", encoding="utf-8") as f:
             f.write(chiave)
     except Exception:
         pass
@@ -65,22 +70,22 @@ def salva_chiave_odds(chiave):
         pass
 
 def box_chiave_sidebar():
-    st.sidebar.markdown("### 🧠 Motore Gemini IA")
+    st.sidebar.markdown("### 🧠 Groq IA (Auto-Model)")
     chiave_att = carica_chiave_gemini()
     if chiave_att:
-        st.sidebar.success("🟢 Gemini 3.5 Flash-Lite Attivo")
-        with st.sidebar.expander("🔑 Cambia Key Gemini"):
-            nuova = st.text_input("Nuova API Key:", type="password", key="inp_new_gem")
-            if st.button("Salva Key Gemini", key="btn_upd_gem"):
+        st.sidebar.success("🟢 Groq IA Attivo")
+        with st.sidebar.expander("🔑 Cambia Key Groq"):
+            nuova = st.text_input("Nuova API Key Groq:", type="password", key="inp_new_groq")
+            if st.button("Salva Key Groq", key="btn_upd_groq"):
                 if len(nuova.strip()) > 10:
-                    salva_chiave_gemini(nuova)
+                    salva_chiave_groq(nuova)
                     st.rerun()
     else:
-        st.sidebar.warning("🔴 Inserisci chiave Google AI Studio")
-        k_in = st.sidebar.text_input("Incolla API Key Gemini:", type="password", key="inp_gem_key")
-        if st.sidebar.button("💾 Attiva Gemini IA", type="primary", use_container_width=True):
+        st.sidebar.warning("🔴 Inserisci chiave gratuita Groq")
+        k_in = st.sidebar.text_input("Incolla API Key Groq:", type="password", key="inp_groq_key")
+        if st.sidebar.button("💾 Attiva Groq IA", type="primary", use_container_width=True):
             if len(k_in.strip()) > 10:
-                salva_chiave_gemini(k_in)
+                salva_chiave_groq(k_in)
                 st.rerun()
 
     st.sidebar.markdown("### 💹 Quote Reali Bookmaker")
@@ -94,20 +99,73 @@ def box_chiave_sidebar():
                     salva_chiave_odds(nuova_o)
                     st.rerun()
     else:
-        st.sidebar.info("🟡 Opzionale: inserisci chiave The Odds API per quote reali")
+        st.sidebar.info("🟡 Inserisci Odds API Key per quote reali 100%")
         ko_in = st.sidebar.text_input("Incolla Odds API Key:", type="password", key="inp_odds_key")
         if st.sidebar.button("💾 Attiva Quote Reali", use_container_width=True):
             if len(ko_in.strip()) > 10:
                 salva_chiave_odds(ko_in)
+                st.cache_data.clear()
                 st.toast("✅ Quote reali bookmaker attivate!", icon="💹")
                 st.rerun()
+def _scegli_modello_groq(api_key):
+    if st.session_state.get("groq_modello_valido"):
+        return st.session_state["groq_modello_valido"]
+    try:
+        url_mod = GROQ_H1 + GROQ_H2 + "/openai/v1/models"
+        r = requests.get(url_mod, headers={"Authorization": f"Bearer {api_key}"}, timeout=8)
+        if r.status_code == 200:
+            ids = [
+                m["id"]
+                for m in r.json().get("data", [])
+                if "whisper" not in m["id"].lower()
+                and "guard" not in m["id"].lower()
+                and "tts" not in m["id"].lower()
+            ]
+            preferiti = [
+                "llama-3.3-70b-versatile",
+                "llama-3.1-70b-versatile",
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+                "qwen/qwen3-32b",
+                "llama-3.1-8b-instant",
+            ]
+            for p in preferiti:
+                if p in ids:
+                    st.session_state["groq_modello_valido"] = p
+                    return p
+            if ids:
+                st.session_state["groq_modello_valido"] = ids[0]
+                return ids[0]
+    except Exception:
+        pass
+    return "llama-3.1-8b-instant"
+
+def _chiama_groq_llm(api_key, prompt, temp=0.35):
+    url = GROQ_H1 + GROQ_H2 + GROQ_PATH
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    modello_attivo = _scegli_modello_groq(api_key)
+    payload = {
+        "model": modello_attivo,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": temp,
+        "max_tokens": 550,
+    }
+    r = requests.post(url, headers=headers, json=payload, timeout=15)
+    if r.status_code != 200:
+        st.session_state.pop("groq_modello_valido", None)
+        raise RuntimeError(f"Errore Groq ({r.status_code}): {r.text[:180]}")
+    data = r.json()
+    return data["choices"][0]["message"]["content"].strip()
+
 @st.cache_data(ttl=3600, show_spinner=False)
 def scarica_quote_reali_sport(api_key, sport_key):
     if not api_key or not sport_key:
         return {}
     mappa_quote = {}
     try:
-        url = f"{HOST_ODDS}/v4/sports/{sport_key}/odds"
+        url = ODDS_H1 + ODDS_H2 + ODDS_PATH + sport_key + "/odds"
         params = {
             "apiKey": api_key,
             "regions": "eu",
@@ -162,115 +220,51 @@ def scarica_quote_reali_sport(api_key, sport_key):
     except Exception:
         pass
     return mappa_quote
-
 @st.cache_data(ttl=1800, show_spinner=False)
 def analisi_profonda_partita_gemini(api_key, dati_match_testo, partita, giocata_suggerita, quota):
     if not api_key:
-        return "⚠️ Inserisci la tua API Key gratuita di Google AI Studio nella barra laterale."
+        return "⚠️ Inserisci la tua API Key gratuita di Groq nella barra laterale."
     try:
-        client = genai.Client(api_key=api_key)
-        prompt = f"""Sei un analista professionista di scommesse sportive e modelli quantitativi.
-Analizza questa partita in modo lucido, approfondito e concreto in italiano:
-
-PARTITA: {partita}
-MERCATO PROPOSTO: {giocata_suggerita} (Quota ~{quota})
-DATI STATISTICI REALI:
-{dati_match_testo}
-
-Struttura la risposta esattamente in 4 punti brevi e chiari:
-1. **Lettura Tattica & Numerica:** Cosa dicono i numeri reali su attacchi, difese, ritmo, corner/cartellini o minutaggi.
-2. **Perché questa quota ha Valore (Value Bet):** Spiega perché questo mercato offre un vantaggio statistico rispetto alla quota ~{quota}.
-3. **Confronto con mercati alternativi:** Perché preferire questo esito rispetto ad altre opzioni (es. 1X2 secco, Over/Under o altre linee).
-4. **Fattori di Rischio:** L'unico scenario concreto che potrebbe far saltare il pronostico."""
-
-        resp = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.35),
+        prompt = (
+            f"Sei un tipster professionista e analista quantitativo di altissimo livello.\n"
+            f"Il nostro motore a 3 algoritmi (Gradient Boosting + Dixon-Coles con Tiri in Porta + Rating Elo) ha selezionato questa giocata.\n"
+            f"Leggi i numeri reali qui sotto e spiega in 4-5 righe incisive, autorevoli e convincenti PERCHÉ questa giocata è statisticamente solida:\n\n"
+            f"PARTITA: {partita}\n"
+            f"PRONOSTICO SCELTO: {giocata_suggerita} (Quota ~{quota})\n"
+            f"DATI REALI CALCOLATI:\n{dati_match_testo}\n\n"
+            f"Cita esplicitamente i numeri (Gradient Boosting %, tiri in porta, Elo, gol casa/trasferta, quota minima WinnerOdds) e chiudi con l'unico fattore tattico da monitorare."
         )
-        return resp.text or "Nessuna risposta generata."
+        return _chiama_groq_llm(api_key, prompt, temp=0.35)
     except Exception as e:
-        return f"⚠️ Errore chiamata Gemini IA: {e}"
+        return f"⚠️ Errore Groq IA: {e}"
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def analisi_schedina_gemini(api_key, nome_schedina, elenco_eventi_testo, quota_tot, prob_comb):
     if not api_key:
-        return "⚠️ Inserisci la tua API Key gratuita nella barra laterale per attivare il commento IA sulla schedina."
+        return "⚠️ Inserisci la tua API Key gratuita di Groq nella barra laterale."
     try:
-        client = genai.Client(api_key=api_key)
-        prompt = f"""Sei un tipster professionista e analista di gestione del rischio.
-Valuta questa schedina proposta dal sistema in italiano, in modo diretto e trasparente:
-
-TIPO SCHEDINA: {nome_schedina}
-QUOTA TOTALE: ~{quota_tot:.2f} | PROBABILITÀ COMBINATA STIMATA: {prob_comb:.1f}%
-EVENTI INSERITI:
-{elenco_eventi_testo}
-
-Rispondi in 3 punti chiari e sintetici:
-1. **Perché questa combinazione ha senso:** Logica tecnica e coerenza delle quote scelte.
-2. **L'evento più solido (Banca):** Quale pronostico della bolletta offre le garanzie maggiori e perché.
-3. **L'anello più delicato (Rischio):** Quale evento richiede più attenzione e perché."""
-
-        resp = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.35),
+        prompt = (
+            f"Sei il Capo Analista di una redazione di pronostici calcistici.\n"
+            f"Valuta questa bolletta generata dal sistema in italiano, con tono convincente, tecnico e trasparente:\n\n"
+            f"TIPO SCHEDINA: {nome_schedina}\n"
+            f"QUOTA TOTALE: ~{quota_tot:.2f} | PROBABILITÀ COMBINATA STIMATA: {prob_comb:.1f}%\n"
+            f"EVENTI SELEZIONATI:\n{elenco_eventi_testo}\n\n"
+            f"Rispondi in 3 punti brevi: 1. Perché la bolletta è ben costruita. 2. La colonna portante più solida. 3. La variabile chiave."
         )
-        return resp.text or "Nessuna risposta generata."
+        return _chiama_groq_llm(api_key, prompt, temp=0.35)
     except Exception as e:
-        return f"⚠️ Errore Gemini IA: {e}"
+        return f"⚠️ Errore Groq IA: {e}"
 
 def domanda_diretta_gemini(api_key, partita, dati_match_testo, domanda_utente):
     if not api_key:
-        return "⚠️ Inserisci prima la API Key nella barra laterale."
+        return "⚠️ Inserisci prima la API Key di Groq nella barra laterale."
     try:
-        client = genai.Client(api_key=api_key)
-        prompt = f"""Sei un analista sportivo esperto. Rispondi in modo diretto, pratico e basato sui dati alla domanda dell'utente su questa partita.
-
-PARTITA: {partita}
-DATI DISPONIBILI: {dati_match_testo}
-DOMANDA UTENTE: {domanda_utente}"""
-        resp = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.4),
+        prompt = (
+            f"Sei un analista calcistico esperto. Rispondi in modo diretto, convincente e basato esclusivamente sui numeri reali:\n\n"
+            f"PARTITA: {partita}\n"
+            f"DATI DISPONIBILI: {dati_match_testo}\n"
+            f"DOMANDA UTENTE: {domanda_utente}"
         )
-        return resp.text or "Nessuna risposta."
+        return _chiama_groq_llm(api_key, prompt, temp=0.4)
     except Exception as e:
         return f"⚠️ Errore: {e}"
-@st.cache_data(ttl=3600, show_spinner=False)
-def selezione_intelligente_gemini_batch(api_key, dossier_partite_json):
-    if not api_key or not dossier_partite_json:
-        return {}
-    try:
-        import json
-        client = genai.Client(api_key=api_key)
-        prompt = f"""Sei il Capo Analista Quantitativo di un fondo di scommesse sportive.
-Ti fornisco i dati statistici reali (forma ultime 5, rendimento specifico casa/trasferta, xG, corner, cartellini) e le quote reali di mercato delle partite di oggi/domani.
-
-Per OGNI partita, scegli L'UNICO pronostico più solido, logico e con il miglior rapporto probabilità/quota (evitando trappole o squadre fuori forma).
-Usa ESATTAMENTE la dicitura esatta del mercato tra quelli elencati nei dati della partita.
-
-Rispondi SOLO con un oggetto JSON valido (nessun testo prima o dopo, niente markdown ```json) con questo schema:
-{{
-  "Nome Casa vs Nome Ospite": {{
-    "mercato": "Nome esatto del mercato scelto",
-    "prob": 64.5,
-    "motivo": "Spiegazione tecnica sintetica in 2 righe basata su forma casa/trasferta, xG e valore quota."
-  }}
-}}
-
-DOSSIER PARTITE:
-{dossier_partite_json}"""
-
-        resp = client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.2),
-        )
-        txt = (resp.text or "").strip()
-        if txt.startswith("```"):
-            txt = txt.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-        return json.loads(txt)
-    except Exception:
-        return {}

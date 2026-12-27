@@ -6,7 +6,8 @@ from registro import aggiungi_da_autopilot
 def scegli_schedina_flessibile(df_disponibili, lista_n_eventi, q_min, q_max, q_ideale):
     if df_disponibili.empty:
         return None
-    pool = df_disponibili.head(14).to_dict("records")
+    # Prende al massimo 1 giocata per partita nella stessa bolletta (così è sempre giocabile come multipla)
+    pool = df_disponibili.drop_duplicates(subset=["Partita"]).head(14).to_dict("records")
     miglior_combo = None
     miglior_punteggio = -999.0
 
@@ -84,7 +85,7 @@ def renderizza_schedine_ufficiali(df_sport, etichetta_sport):
 
 def mostra_modulo_calcio():
     st.subheader("🎟️ SCHEDINE UFFICIALI DEL GIORNO (Consigliate dall'IA)")
-    st.write("Bollette flessibili (**Raddoppio**, **Tripla**, **Poker**, **Bombetta**) costruite **senza mai ripetere lo stesso pronostico**.")
+    st.write("Bollette flessibili (**Raddoppio**, **Tripla**, **Poker**, **Bombetta**) costruite con **partite tutte diverse nella stessa bolletta** e **senza mai ripetere lo stesso pronostico**.")
 
     pronostici = st.session_state.get("ultimi_pronostici", [])
     if not pronostici:
@@ -92,7 +93,7 @@ def mostra_modulo_calcio():
         return
 
     df = pd.DataFrame(pronostici)
-    df["ChiaveUnica"] = df["Partita"] + " | " + df["Giocata IA Consigliata"]
+    df["ChiaveUnica"] = df["Partita"].str.strip().str.lower() + "|" + df["Giocata IA Consigliata"].str.strip().str.lower()
     df = df.drop_duplicates(subset=["ChiaveUnica"]).sort_values(by="Probabilità IA %", ascending=False)
 
     tab_calcio, tab_nba, tab_tennis = st.tabs([

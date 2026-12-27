@@ -5,19 +5,28 @@ import requests
 from io import StringIO
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
-from scipy.stats import poisson, norm
-from nba_api.stats.endpoints import leaguedashteamstats, leaguedashplayerstats, scoreboardv2
+from scipy.stats import poisson
+from sklearn.ensemble import GradientBoostingClassifier
 from ia_analista import (
     carica_chiave_odds,
     scarica_quote_reali_sport,
-    carica_chiave_gemini,
-    selezione_intelligente_gemini_batch,
 )
 
-DOMINIO_FD = "https://" + "www.football-data.co.uk"
-BASE_FD = DOMINIO_FD + "/mmz4281/2627/"
-HOST_ESPN = "https://" + "site.api." + "espn.com"
+FD_H1 = "https://" + "www."
+FD_H2 = "football-data.co.uk"
+BASE_FD = FD_H1 + FD_H2 + "/mmz4281/2627/"
 
+ESPN_H1 = "https://" + "site.api."
+ESPN_H2 = "espn.com"
+ESPN_PATH = "/apis/site/v2/sports/soccer/"
+
+ODDS_H1 = "https://" + "api."
+ODDS_H2 = "the-odds-api.com"
+ODDS_PATH = "/v4/sports/"
+
+HEADERS_HTTP = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+}
 CAMPIONATI_CONFIG = {
     "🇮🇹 Serie A": {"espn": "ita.1", "fd": "I1"},
     "🇮🇹 Serie B": {"espn": "ita.2", "fd": "I2"},
@@ -37,6 +46,12 @@ CAMPIONATI_CONFIG = {
     "🇧🇪 Pro League": {"espn": "bel.1", "fd": "B1"},
     "🇹🇷 Super Lig": {"espn": "tur.1", "fd": "T1"},
     "🇬🇷 Super League Grecia": {"espn": "gre.1", "fd": "G1"},
+    "🇨🇭 Super League Svizzera": {"espn": "sui.1", "fd": ""},
+    "🇦🇹 Bundesliga Austria": {"espn": "aut.1", "fd": ""},
+    "🇩🇰 Superliga Danimarca": {"espn": "den.1", "fd": ""},
+    "🇵🇱 Ekstraklasa Polonia": {"espn": "pol.1", "fd": ""},
+    "🇧🇷 Brasileirão Serie A": {"espn": "bra.1", "fd": ""},
+    "🇦🇷 Liga Profesional Argentina": {"espn": "arg.1", "fd": ""},
     "🇪🇺 Champions League": {"espn": "uefa.champions", "fd": ""},
     "🇪🇺 Europa League": {"espn": "uefa.europa", "fd": ""},
     "🇪🇺 Conference League": {"espn": "uefa.europa.conf", "fd": ""},
@@ -61,11 +76,16 @@ ODDS_SPORT_MAP = {
     "🇧🇪 Pro League": "soccer_belgium_first_div",
     "🇹🇷 Super Lig": "soccer_turkey_super_league",
     "🇬🇷 Super League Grecia": "soccer_greece_super_league",
+    "🇨🇭 Super League Svizzera": "soccer_switzerland_superleague",
+    "🇦🇹 Bundesliga Austria": "soccer_austria_bundesliga",
+    "🇩🇰 Superliga Danimarca": "soccer_denmark_superliga",
+    "🇵🇱 Ekstraklasa Polonia": "soccer_poland_ekstraklasa",
+    "🇧🇷 Brasileirão Serie A": "soccer_brazil_campeonato",
+    "🇦🇷 Liga Profesional Argentina": "soccer_argentina_primera_division",
     "🇪🇺 Champions League": "soccer_uefa_champs_league",
     "🇪🇺 Europa League": "soccer_uefa_europa_league",
     "🇪🇺 Conference League": "soccer_uefa_europa_conference_league",
 }
-
 ALIAS_SQUADRE = {
     "internazionale": "Inter", "inter milan": "Inter", "ac milan": "Milan", "as roma": "Roma",
     "ssc napoli": "Napoli", "hellas verona": "Verona", "manchester united": "Man United",
@@ -94,175 +114,366 @@ def scarica_storico_fd(codice_fd):
     if not codice_fd:
         return pd.DataFrame()
     try:
-        r = requests.get(BASE_FD + codice_fd + ".csv", timeout=8)
+        r = requests.get(BASE_FD + codice_fd + ".csv", headers=HEADERS_HTTP, timeout=8)
         if r.status_code != 200:
-            r = requests.get(BASE_FD.replace("2627", "2526") + codice_fd + ".csv", timeout=8)
+            r = requests.get(BASE_FD.replace("2627", "2526") + codice_fd + ".csv", headers=HEADERS_HTTP, timeout=8)
         if r.status_code == 200:
             return pd.read_csv(StringIO(r.text))
     except Exception:
         pass
     return pd.DataFrame()
 
-def _analizza_singolo_match_calcio(ev, df_fd, quota_minima, q_match=None):
+def _calcola_elo_lega(df):
+    elo = {}
+    if df.empty or "HomeTeam" not in df.columns:
+        return elo
+    for _, r in df.iterrows():
+        if pd.isna(r.get("FTHG")) or pd.isna(r.get("FTAG")):
+            continue
+        h, a = r["HomeTeam"], r["AwayTeam"]
+        hg, ag = float(r["FTHG"]), float(r["FTAG"])
+        rh = elo.get(h, 1500.0)
+        ra = elo.get(a, 1500.0)
+        exp_h = 1.0 / (1.0 + 10.0 ** ((ra - (rh + 65.0)) / 400.0))
+        res_h = 1.0 if hg > ag else (0.5 if hg == ag else 0.0)
+        diff_g = abs(hg - ag)
+        mult = 1.0 if diff_g <= 1 else (1.5 if diff_g == 2 else (1.75 + (diff_g - 3) * 0.125))
+        delta = 24.0 * mult * (res_h - exp_h)
+        elo[h] = round(rh + delta, 1)
+        elo[a] = round(ra - delta, 1)
+    return elo
+def _stats_avanzate_fd(df, squadra):
+    sub = df[(df["HomeTeam"] == squadra) | (df["AwayTeam"] == squadra)].tail(12)
+    if len(sub) < 3:
+        return None
+
+    gf_tot, gs_tot, pts = [], [], []
+    gf_casa, gs_casa, gf_trasf, gs_trasf = [], [], [], []
+    sot_fatti, sot_subiti = [], []
+    o25_count, gg_count = 0, 0
+
+    for _, r in sub.iterrows():
+        if pd.isna(r.get("FTHG")) or pd.isna(r.get("FTAG")):
+            continue
+        h, a = float(r["FTHG"]), float(r["FTAG"])
+        if (h + a) >= 3:
+            o25_count += 1
+        if h >= 1 and a >= 1:
+            gg_count += 1
+
+        hst = float(r["HST"]) if pd.notna(r.get("HST")) else (h * 2.8 + 1.8)
+        ast = float(r["AST"]) if pd.notna(r.get("AST")) else (a * 2.8 + 1.5)
+
+        if r["HomeTeam"] == squadra:
+            gf_tot.append(h)
+            gs_tot.append(a)
+            gf_casa.append(h)
+            gs_casa.append(a)
+            sot_fatti.append(hst)
+            sot_subiti.append(ast)
+            pts.append(3 if h > a else (1 if h == a else 0))
+        else:
+            gf_tot.append(a)
+            gs_tot.append(h)
+            gf_trasf.append(a)
+            gs_trasf.append(h)
+            sot_fatti.append(ast)
+            sot_subiti.append(hst)
+            pts.append(3 if a > h else (1 if a == h else 0))
+
+    n = len(gf_tot)
+    if n < 3:
+        return None
+
+    return {
+        "gf_m": float(np.mean(gf_tot)),
+        "gs_m": float(np.mean(gs_tot)),
+        "gf_casa_m": float(np.mean(gf_casa)) if gf_casa else float(np.mean(gf_tot)),
+        "gs_casa_m": float(np.mean(gs_casa)) if gs_casa else float(np.mean(gs_tot)),
+        "gf_trasf_m": float(np.mean(gf_trasf)) if gf_trasf else float(np.mean(gf_tot)),
+        "gs_trasf_m": float(np.mean(gs_trasf)) if gs_trasf else float(np.mean(gs_tot)),
+        "sot_f": round(float(np.mean(sot_fatti)), 1),
+        "sot_s": round(float(np.mean(sot_subiti)), 1),
+        "pts5": int(sum(pts[-5:])),
+        "rgf5": round(float(np.mean(gf_tot[-5:])), 2),
+        "rgs5": round(float(np.mean(gs_tot[-5:])), 2),
+        "o25_pct": round((o25_count / n) * 100, 1),
+        "gg_pct": round((gg_count / n) * 100, 1),
+    }
+
+def _addestra_modelli_gb_lega(df):
+    if df.empty or "FTHG" not in df.columns or len(df) < 45:
+        return None
+    df_clean = df.dropna(subset=["HomeTeam", "AwayTeam", "FTHG", "FTAG"]).reset_index(drop=True)
+    if len(df_clean) < 45:
+        return None
+
+    elo_temp = {}
+    storico_sq = {}
+    X, y_1x2, y_o25, y_gg = [], [], [], []
+
+    for idx, r in df_clean.iterrows():
+        h, a = r["HomeTeam"], r["AwayTeam"]
+        hg, ag = float(r["FTHG"]), float(r["FTAG"])
+        hst = float(r["HST"]) if pd.notna(r.get("HST")) else (hg * 2.8 + 1.8)
+        ast = float(r["AST"]) if pd.notna(r.get("AST")) else (ag * 2.8 + 1.5)
+
+        rh = elo_temp.get(h, 1500.0)
+        ra = elo_temp.get(a, 1500.0)
+        sh = storico_sq.get(h, [])
+        sa = storico_sq.get(a, [])
+
+        if len(sh) >= 4 and len(sa) >= 4:
+            sh5 = sh[-5:]
+            sa5 = sa[-5:]
+            feat = [
+                rh - ra,
+                np.mean([x[0] for x in sh5]),
+                np.mean([x[1] for x in sh5]),
+                np.mean([x[0] for x in sa5]),
+                np.mean([x[1] for x in sa5]),
+                np.mean([x[2] for x in sh5]),
+                np.mean([x[2] for x in sa5]),
+                sum([x[3] for x in sh5]) - sum([x[3] for x in sa5]),
+            ]
+            X.append(feat)
+            y_1x2.append(0 if hg > ag else (1 if hg == ag else 2))
+            y_o25.append(1 if (hg + ag) >= 3 else 0)
+            y_gg.append(1 if (hg >= 1 and ag >= 1) else 0)
+
+        exp_h = 1.0 / (1.0 + 10.0 ** ((ra - (rh + 65.0)) / 400.0))
+        res_h = 1.0 if hg > ag else (0.5 if hg == ag else 0.0)
+        delta = 24.0 * (res_h - exp_h)
+        elo_temp[h] = rh + delta
+        elo_temp[a] = ra - delta
+
+        sh.append((hg, ag, hst, 3 if hg > ag else (1 if hg == ag else 0)))
+        sa.append((ag, hg, ast, 3 if ag > hg else (1 if ag == hg else 0)))
+        storico_sq[h] = sh
+        storico_sq[a] = sa
+
+    if len(X) < 30 or len(set(y_1x2)) < 3 or len(set(y_o25)) < 2 or len(set(y_gg)) < 2:
+        return None
+
+    X_arr = np.array(X)
+    gb_1x2 = GradientBoostingClassifier(n_estimators=45, max_depth=2, learning_rate=0.08, random_state=42)
+    gb_o25 = GradientBoostingClassifier(n_estimators=45, max_depth=2, learning_rate=0.08, random_state=42)
+    gb_gg = GradientBoostingClassifier(n_estimators=45, max_depth=2, learning_rate=0.08, random_state=42)
+
+    gb_1x2.fit(X_arr, y_1x2)
+    gb_o25.fit(X_arr, y_o25)
+    gb_gg.fit(X_arr, y_gg)
+    return {"1x2": gb_1x2, "o25": gb_o25, "gg": gb_gg}
+
+def _matrice_dixon_coles(xgc, xgt, rho=-0.11):
+    pmf_c = poisson.pmf(range(7), xgc)
+    pmf_t = poisson.pmf(range(7), xgt)
+    mat = np.outer(pmf_c, pmf_t)
+    mat[0, 0] *= max(0.2, 1.0 - (xgc * xgt * rho))
+    mat[1, 0] *= max(0.2, 1.0 + (xgt * rho))
+    mat[0, 1] *= max(0.2, 1.0 + (xgc * rho))
+    mat[1, 1] *= max(0.2, 1.0 - rho)
+    mat /= np.sum(mat)
+    return mat
+def _analizza_singolo_match_calcio(ev, df_fd, quota_minima, q_match=None, modelli_gb=None):
     casa, ospite = ev["Casa"], ev["Ospite"]
-    xgc, xgt, cf_att, cards_att = 1.42, 1.15, 9.5, 4.1
+    xgc, xgt = 1.45, 1.18
     pts5_c, pts5_o = 7, 7
+    elo_c, elo_o = 1500.0, 1500.0
+    o25_storico_comb = 52.0
+    gg_storico_comb = 52.0
+    sot_c, sot_o = 4.2, 3.6
+    gb_attivo = False
+    gb_p1, gb_px, gb_p2, gb_o25, gb_gg = 0.0, 0.0, 0.0, 0.0, 0.0
     dettaglio_dati = f"Record stagionale ESPN: {casa} ({ev['RecCasa'] or 'N/D'}) vs {ospite} ({ev['RecOspite'] or 'N/D'})."
 
     if not df_fd.empty and "HomeTeam" in df_fd.columns:
         squadre_fd = list(set(df_fd["HomeTeam"].dropna()).union(set(df_fd["AwayTeam"].dropna())))
         c_fd = normalizza_nome_fd(casa, squadre_fd)
         o_fd = normalizza_nome_fd(ospite, squadre_fd)
+        mappa_elo = _calcola_elo_lega(df_fd)
+        elo_c = mappa_elo.get(c_fd, 1500.0)
+        elo_o = mappa_elo.get(o_fd, 1500.0)
+
         sc = _stats_avanzate_fd(df_fd, c_fd)
         so = _stats_avanzate_fd(df_fd, o_fd)
         if sc and so:
             pts5_c, pts5_o = sc["pts5"], so["pts5"]
-            # Peso 65% forma recente ultime 5 partite + 35% media stagionale
-            att_c = (sc["rgf5"] * 0.65) + (sc["gf_m"] * 0.35)
-            dif_c = (sc["rgs5"] * 0.65) + (sc["gs_m"] * 0.35)
-            att_o = (so["rgf5"] * 0.65) + (so["gf_m"] * 0.35)
-            dif_o = (so["rgs5"] * 0.65) + (so["gs_m"] * 0.35)
+            sot_c, sot_o = sc["sot_f"], so["sot_f"]
 
-            bonus_forma_c = 1.0 + ((pts5_c - pts5_o) * 0.015)
-            bonus_forma_o = 1.0 + ((pts5_o - pts5_c) * 0.015)
+            xg_sot_c = (sc["sot_f"] * 0.25 + so["sot_s"] * 0.15)
+            xg_sot_o = (so["sot_f"] * 0.25 + sc["sot_s"] * 0.15)
 
-            xgc = round(max(0.45, ((att_c + dif_o) / 2.0) * 1.10 * bonus_forma_c), 2)
-            xgt = round(max(0.40, ((att_o + dif_c) / 2.0) * 0.92 * bonus_forma_o), 2)
-            cf_att = round((sc["cf_m"] + so["cs_m"] + so["cf_m"] + sc["cs_m"]) / 2.0, 1)
-            cards_att = round((sc["cards_m"] + so["cards_m"]) / 2.0, 1)
+            att_c = (sc["rgf5"] * 0.45) + (sc["gf_casa_m"] * 0.30) + (xg_sot_c * 0.25)
+            dif_c = (sc["rgs5"] * 0.45) + (sc["gs_casa_m"] * 0.30) + (sc["sot_s"] * 0.28 * 0.25)
+            att_o = (so["rgf5"] * 0.45) + (so["gf_trasf_m"] * 0.30) + (xg_sot_o * 0.25)
+            dif_o = (so["rgs5"] * 0.45) + (so["gs_trasf_m"] * 0.30) + (so["sot_s"] * 0.28 * 0.25)
+
+            diff_elo = max(-320.0, min(320.0, (elo_c - elo_o)))
+            bonus_elo_c = 1.0 + (diff_elo * 0.00075)
+            bonus_elo_o = 1.0 - (diff_elo * 0.00075)
+
+            xgc = round(max(0.42, ((att_c + dif_o) / 2.0) * 1.08 * bonus_elo_c), 2)
+            xgt = round(max(0.38, ((att_o + dif_c) / 2.0) * 0.94 * bonus_elo_o), 2)
+            o25_storico_comb = round((sc["o25_pct"] + so["o25_pct"]) / 2.0, 1)
+            gg_storico_comb = round((sc["gg_pct"] + so["gg_pct"]) / 2.0, 1)
+
+            if modelli_gb:
+                feat_now = np.array([[
+                    elo_c - elo_o,
+                    sc["rgf5"], sc["rgs5"],
+                    so["rgf5"], so["rgs5"],
+                    sc["sot_f"], so["sot_f"],
+                    pts5_c - pts5_o
+                ]])
+                p_1x2_gb = modelli_gb["1x2"].predict_proba(feat_now)[0]
+                gb_p1, gb_px, gb_p2 = float(p_1x2_gb[0] * 100), float(p_1x2_gb[1] * 100), float(p_1x2_gb[2] * 100)
+                gb_o25 = float(modelli_gb["o25"].predict_proba(feat_now)[0][1] * 100)
+                gb_gg = float(modelli_gb["gg"].predict_proba(feat_now)[0][1] * 100)
+                gb_attivo = True
+
             dettaglio_dati = (
-                f"{casa} (Forma L5: {pts5_c}/15 pt | Media: {sc['rgf5']} GF / {sc['rgs5']} GS | Corner: {sc['cf_m']}/gara) vs "
-                f"{ospite} (Forma L5: {pts5_o}/15 pt | Media: {so['rgf5']} GF / {so['rgs5']} GS | Corner: {so['cf_m']}/gara)"
+                f"{casa} [Elo: {elo_c:.0f} | Casa: {sc['gf_casa_m']:.1f} GF/{sc['gs_casa_m']:.1f} GS | Tiri Porta: {sot_c}/g | L5: {pts5_c}/15 pt] vs "
+                f"{ospite} [Elo: {elo_o:.0f} | Trasf: {so['gf_trasf_m']:.1f} GF/{so['gs_trasf_m']:.1f} GS | Tiri Porta: {sot_o}/g | L5: {pts5_o}/15 pt]"
             )
     else:
         try:
             w_c = int(str(ev["RecCasa"]).split("-")[0]) if "-" in str(ev["RecCasa"]) else 4
             w_o = int(str(ev["RecOspite"]).split("-")[0]) if "-" in str(ev["RecOspite"]) else 4
-            diff = max(-0.45, min(0.45, (w_c - w_o) * 0.08))
-            xgc = round(1.48 + diff, 2)
-            xgt = round(1.22 - diff * 0.6, 2)
+            diff = max(-0.55, min(0.55, (w_c - w_o) * 0.10))
+            xgc = round(1.50 + diff, 2)
+            xgt = round(1.20 - diff * 0.6, 2)
         except Exception:
             pass
+    mat = _matrice_dixon_coles(xgc, xgt)
+    pmf_c = np.sum(mat, axis=1)
+    pmf_t = np.sum(mat, axis=0)
 
-    pmf_c = poisson.pmf(range(7), xgc)
-    pmf_t = poisson.pmf(range(7), xgt)
-    mat = np.outer(pmf_c, pmf_t)
+    p1_dc = float(np.sum(np.tril(mat, -1)) * 100)
+    p2_dc = float(np.sum(np.triu(mat, 1)) * 100)
+    exp_elo_1 = (1.0 / (1.0 + 10.0 ** ((elo_o - (elo_c + 65.0)) / 400.0))) * 100.0
 
-    p1 = float(np.sum(np.tril(mat, -1)) * 100)
-    px = float(np.sum(np.diag(mat)) * 100)
-    p2 = float(np.sum(np.triu(mat, 1)) * 100)
-    p1x, px2 = p1 + px, p2 + px
-    gg = float(np.sum(mat[1:, 1:]) * 100)
-    o25 = float((1 - sum(mat[i, j] for i in range(7) for j in range(7) if (i + j) <= 2)) * 100)
-    mg_2_4 = float(sum(mat[i, j] for i in range(7) for j in range(7) if 2 <= (i + j) <= 4) * 100)
-    mg_c_13 = float(sum(pmf_c[1:4]) * 100)
-    mg_o_13 = float(sum(pmf_t[1:4]) * 100)
-    p_corner_85 = float((1 - poisson.cdf(8, cf_att)) * 100)
-    p_cards_35 = float((1 - poisson.cdf(3, cards_att)) * 100)
+    if gb_attivo:
+        p1 = round((p1_dc * 0.40) + (exp_elo_1 * 0.75 * 0.25) + (gb_p1 * 0.35), 1)
+        p2 = round((p2_dc * 0.40) + ((100.0 - exp_elo_1) * 0.75 * 0.25) + (gb_p2 * 0.35), 1)
+        px = round(max(12.0, 100.0 - p1 - p2), 1)
+        gg_dc = float(np.sum(mat[1:, 1:]) * 100)
+        gg = round((gg_dc * 0.50) + (gb_gg * 0.35) + (gg_storico_comb * 0.15), 1)
+        o25_dc = float((1.0 - sum(mat[i, j] for i in range(7) for j in range(7) if (i + j) <= 2)) * 100)
+        o25 = round((o25_dc * 0.45) + (gb_o25 * 0.40) + (o25_storico_comb * 0.15), 1)
+    else:
+        p1 = round((p1_dc * 0.65) + (exp_elo_1 * 0.75 * 0.35), 1)
+        p2 = round((p2_dc * 0.65) + ((100.0 - exp_elo_1) * 0.75 * 0.35), 1)
+        px = round(max(12.0, 100.0 - p1 - p2), 1)
+        gg = round((float(np.sum(mat[1:, 1:]) * 100) * 0.75) + (gg_storico_comb * 0.25), 1)
+        o25_dc = float((1.0 - sum(mat[i, j] for i in range(7) for j in range(7) if (i + j) <= 2)) * 100)
+        o25 = round((o25_dc * 0.70) + (o25_storico_comb * 0.30), 1)
 
-    # Quote reali da The Odds API (media bookmaker EU) oppure quote realistiche di mercato
-    q1_mkt = q_match["1"] if (q_match and q_match.get("1")) else round(min(3.60, max(1.42, 94.0 / max(p1, 25.0))), 2)
-    q2_mkt = q_match["2"] if (q_match and q_match.get("2")) else round(min(4.20, max(1.50, 94.0 / max(p2, 22.0))), 2)
-    qx_mkt = q_match["X"] if (q_match and q_match.get("X")) else round(min(4.00, max(2.90, 94.0 / max(px, 22.0))), 2)
-    q1x_mkt = round(1.0 / (1.0 / q1_mkt + 1.0 / qx_mkt) * 0.96, 2)
-    qx2_mkt = round(1.0 / (1.0 / q2_mkt + 1.0 / qx_mkt) * 0.96, 2)
-    qo25_mkt = q_match["O25"] if (q_match and q_match.get("O25")) else round(min(2.35, max(1.55, 94.0 / max(o25, 38.0))), 2)
-    qgg_mkt = q_match["GG"] if (q_match and q_match.get("GG")) else round(min(2.25, max(1.55, 94.0 / max(gg, 38.0))), 2)
+    p1x, px2 = round(p1 + px, 1), round(p2 + px, 1)
+    o15 = float((1.0 - (mat[0, 0] + mat[1, 0] + mat[0, 1])) * 100)
+    mg_2_4 = round(float(sum(mat[i, j] for i in range(7) for j in range(7) if 2 <= (i + j) <= 4) * 100), 1)
+    mg_2_5 = round(float(sum(mat[i, j] for i in range(7) for j in range(7) if 2 <= (i + j) <= 5) * 100), 1)
+    mg_c_13 = round(float(sum(pmf_c[1:4]) * 100), 1)
+    mg_o_13 = round(float(sum(pmf_t[1:4]) * 100), 1)
+    p_1_o15 = round(float(sum(mat[i, j] for i in range(7) for j in range(7) if i > j and (i + j) >= 2) * 100), 1)
+    p_2_o15 = round(float(sum(mat[i, j] for i in range(7) for j in range(7) if j > i and (i + j) >= 2) * 100), 1)
+    p_gg_o25 = round(float(sum(mat[i, j] for i in range(1, 7) for j in range(1, 7) if (i + j) >= 3) * 100), 1)
+
+    q1_mkt = q_match["1"] if (q_match and q_match.get("1")) else round(min(4.50, max(1.38, 94.0 / max(p1, 20.0))), 2)
+    q2_mkt = q_match["2"] if (q_match and q_match.get("2")) else round(min(5.00, max(1.45, 94.0 / max(p2, 18.0))), 2)
+    qx_mkt = q_match["X"] if (q_match and q_match.get("X")) else round(min(4.20, max(2.85, 94.0 / max(px, 22.0))), 2)
+    q1x_mkt = round(max(1.28, (1.0 / (1.0 / q1_mkt + 1.0 / qx_mkt)) * 0.96), 2)
+    qx2_mkt = round(max(1.30, (1.0 / (1.0 / q2_mkt + 1.0 / qx_mkt)) * 0.96), 2)
+    qo25_mkt = q_match["O25"] if (q_match and q_match.get("O25")) else round(min(2.40, max(1.52, 94.0 / max(o25, 36.0))), 2)
+    qgg_mkt = q_match["GG"] if (q_match and q_match.get("GG")) else round(min(2.30, max(1.50, 94.0 / max(gg, 36.0))), 2)
+    qmg24_mkt = round(min(1.75, max(1.42, 93.0 / max(mg_2_4, 52.0))), 2)
+    qmg25_mkt = round(min(1.60, max(1.32, 93.0 / max(mg_2_5, 58.0))), 2)
     fonte_quota = "💎 REALE" if q_match else "📊 STIMA"
 
-    candidati = []
-    # Coerenza con forma recente: non consigliamo 1 o 2 fisso se la squadra ha fatto <= 4 punti nelle ultime 5
-    if pts5_c >= 6:
-        candidati.append((f"1 ({casa})", p1, q1_mkt))
-    if pts5_o >= 6:
-        candidati.append((f"2 ({ospite})", p2, q2_mkt))
-    if pts5_c >= 5:
-        candidati.append((f"Doppia Chance 1X ({casa})", p1x, max(1.32, q1x_mkt)))
-    if pts5_o >= 5:
-        candidati.append((f"Doppia Chance X2 ({ospite})", px2, max(1.35, qx2_mkt)))
-
-    candidati.extend([
+    candidati = [
+        (f"1 ({casa})", p1, q1_mkt),
+        (f"2 ({ospite})", p2, q2_mkt),
+        (f"Combo 1 + Over 1.5 ({casa})", p_1_o15, round(q1_mkt * 1.25, 2)),
+        (f"Combo 2 + Over 1.5 ({ospite})", p_2_o15, round(q2_mkt * 1.28, 2)),
+        (f"Doppia Chance 1X ({casa})", p1x, q1x_mkt),
+        (f"Doppia Chance X2 ({ospite})", px2, qx2_mkt),
         ("Gol (GG)", gg, qgg_mkt),
         ("Over 2.5 Gol", o25, qo25_mkt),
-        ("Multigol Partita 2-4", mg_2_4, 1.55),
-        (f"Multigol Squadra Casa 1-3 ({casa})", mg_c_13, 1.40),
-        (f"Multigol Squadra Ospite 1-3 ({ospite})", mg_o_13, 1.48),
-        ("Over 8.5 Calci d'Angolo", p_corner_85, 1.72),
-        ("Over 3.5 Cartellini", p_cards_35, 1.75),
-    ])
+        ("Combo Gol + Over 2.5", p_gg_o25, round(max(1.85, qo25_mkt * 1.18), 2)),
+        ("Multigol Partita 2-4", mg_2_4, qmg24_mkt),
+        ("Multigol Partita 2-5", mg_2_5, qmg25_mkt),
+        (f"Multigol Casa 1-3 ({casa})", mg_c_13, round(min(1.65, max(1.34, 93.0 / max(mg_c_13, 55.0))), 2)),
+        (f"Multigol Ospite 1-3 ({ospite})", mg_o_13, round(min(1.72, max(1.38, 93.0 / max(mg_o_13, 52.0))), 2)),
+    ]
 
+    gb_note = f"GB ML: 1={gb_p1:.0f}% | X={gb_px:.0f}% | 2={gb_p2:.0f}% | O2.5={gb_o25:.0f}% | GG={gb_gg:.0f}%" if gb_attivo else "GB ML: storico in raccolta"
     spiegazione_pro = (
-        f"🔍 **STUDIO PARTITA ({casa} vs {ospite}):**\n"
-        f"• **Forma & xG Pesati (65% L5 / 35% Stagione):** {dettaglio_dati} -> Stima **{xgc:.2f} xG** vs **{xgt:.2f} xG**.\n"
-        f"• **Probabilità Mercati:** 1 ({p1:.1f}% @ {q1_mkt}) | X ({px:.1f}% @ {qx_mkt}) | 2 ({p2:.1f}% @ {q2_mkt}) | Gol ({gg:.1f}% @ {qgg_mkt}) | Over 2.5 ({o25:.1f}% @ {qo25_mkt}) | Corner O8.5 ({p_corner_85:.1f}%)."
+        f"🔍 **DOSSIER PRO 3 CERVELLI (Gradient Boosting + Dixon-Coles Tiri Porta + Elo):**\n"
+        f"• **Metriche Reali:** {dettaglio_dati} -> Stima **{xgc:.2f} xG** vs **{xgt:.2f} xG** ({gb_note}).\n"
+        f"• **Probabilità Ensemble:** 1 ({p1:.1f}% @ {q1_mkt}) | X ({px:.1f}% @ {qx_mkt}) | 2 ({p2:.1f}% @ {q2_mkt}) | "
+        f"Over 1.5 ({o15:.1f}%) | Over 2.5 ({o25:.1f}% @ {qo25_mkt}) | Gol ({gg:.1f}% @ {qgg_mkt}) | MG 2-4 ({mg_2_4:.1f}% @ {qmg24_mkt})."
     )
 
-    miglior_scelta = None
-    miglior_punteggio = -999.0
+    scelte_valide = []
     for giocata, prob, q_mkt in candidati:
-        if prob < 55.0 or q_mkt < max(quota_minima, 1.35):
+        if prob < 46.0 or q_mkt < max(quota_minima, 1.38):
             continue
         q_equa = round(100.0 / prob, 2)
+        q_min_winnerodds = round(q_equa * 1.02, 2)
         edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
-        if edge < -2.0:
+        if edge < -3.0:
             continue
-        # Punteggio combinato: premia alta probabilità + valore positivo rispetto alla quota
-        score = prob + (edge * 1.4)
-        if score > miglior_punteggio:
-            miglior_punteggio = score
-            miglior_scelta = {
-                "Sport": ev["Campionato"],
-                "Data": f"{ev['Giorno']} {ev['DataGiorno']} 🕒 {ev['Ora']}",
-                "Partita": ev["Partita"],
-                "Giocata IA Consigliata": giocata,
-                "Probabilità IA %": round(prob, 1),
-                "Quota Equa IA": q_equa,
-                "Quota Bookmaker": round(float(q_mkt), 2),
-                "Stato Valore": f"{fonte_quota} ({edge:+.1f}%)",
-                "Edge %": edge,
-                "Motivazione Tecnica IA": spiegazione_pro
-            }
 
-    return [miglior_scelta] if miglior_scelta else []
+        bonus_pro = 0.0
+        if (elo_c - elo_o) >= 75 and xgc >= 1.65 and ("1 (" in giocata or "Combo 1" in giocata):
+            bonus_pro += 10.0
+        elif (elo_o - elo_c) >= 75 and xgt >= 1.50 and ("2 (" in giocata or "Combo 2" in giocata):
+            bonus_pro += 10.0
+        elif (xgc + xgt) >= 2.75 and (sot_c + sot_o) >= 8.0 and ("Over 2.5" in giocata or "Combo Gol" in giocata):
+            bonus_pro += 9.0
+        elif gg >= 59.0 and giocata == "Gol (GG)":
+            bonus_pro += 8.0
+        elif "Multigol Partita 2-4" in giocata and 2.15 <= (xgc + xgt) <= 2.70:
+            bonus_pro += 6.0
 
-@st.cache_data(ttl=1800)
-def genera_pronostici_calcio_potenziato(quota_minima=1.38):
-    pal = scarica_palinsesto_espn_calcio()
-    da_giocare = [e for e in pal if e["Stato"] == "pre"]
-    chiave_odds = carica_chiave_odds()
-    quote_reali_cache = {}
-    if chiave_odds:
-        leghe_attive = {e["Campionato"] for e in da_giocare[:45]}
-        for lg in leghe_attive:
-            sk = ODDS_SPORT_MAP.get(lg, "")
-            if sk:
-                quote_reali_cache[lg] = scarica_quote_reali_sport(chiave_odds, sk)
+        kelly_full = ((prob / 100.0) * q_mkt - 1.0) / max(q_mkt - 1.0, 0.1)
+        stake_kelly = round(max(1.0, min(10.0, 100.0 * kelly_full * 0.25)), 2)
+        score = (prob * 0.85) + (edge * 1.85) + bonus_pro
+        scelte_valide.append((score, giocata, round(prob, 1), q_equa, q_min_winnerodds, round(float(q_mkt), 2), edge, stake_kelly))
 
-    risultati = []
-    cache_fd = {}
-    for ev in da_giocare[:45]:
-        cod = ev["CodiceFD"]
-        if cod not in cache_fd:
-            cache_fd[cod] = scarica_storico_fd(cod)
+    if not scelte_valide:
+        return []
 
-        q_dict = quote_reali_cache.get(ev["Campionato"], {})
-        q_match = None
-        c_low, o_low = ev["Casa"].lower(), ev["Ospite"].lower()
-        for k_m, val_q in q_dict.items():
-            h_k, a_k = k_m.split("|")
-            if (c_low[:5] in h_k or h_k[:5] in c_low) and (o_low[:5] in a_k or a_k[:5] in o_low):
-                q_match = val_q
-                break
+    scelte_valide.sort(key=lambda x: x[0], reverse=True)
+    _, g1, p1_sc, qe1, qwo1, qm1, ed1, st1 = scelte_valide[0]
+    if len(scelte_valide) > 1:
+        _, g2, p2_sc, qe2, qwo2, qm2, ed2, st2 = scelte_valide[1]
+    else:
+        g2, p2_sc, qe2, qwo2, qm2, ed2, st2 = "", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
 
-        risultati.extend(_analizza_singolo_match_calcio(ev, cache_fd[cod], quota_minima, q_match))
+    miglior_scelta = {
+        "Sport": ev["Campionato"], "Data": f"{ev['Giorno']} {ev['DataGiorno']} 🕒 {ev['Ora']}",
+        "Partita": ev["Partita"], "Giocata IA Consigliata": g1, "Probabilità IA %": p1_sc,
+        "Quota Equa IA": qe1, "QuotaMinWinnerOdds": qwo1, "StakeKelly": st1, "Quota Bookmaker": qm1,
+        "GiocataAlt": g2, "ProbAlt": p2_sc, "QuotaEquaAlt": qe2, "QuotaAlt": qm2, "EdgeAlt": ed2,
+        "ProbOver25": o25, "QuotaOver25": round(float(qo25_mkt), 2), "ProbMG24": mg_2_4,
+        "Prob1": p1, "Prob2": p2, "Quota1": round(float(q1_mkt), 2), "Quota2": round(float(q2_mkt), 2),
+        "Casa": casa, "Ospite": ospite,
+        "Stato Valore": f"{fonte_quota} ({ed1:+.1f}%) | Min WO: {qwo1} | Stake: {st1}€",
+        "Edge %": ed1, "Motivazione Tecnica IA": spiegazione_pro
+    }
 
-    return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)
+    return [miglior_scelta]
+
 def _fetch_espn_calcio_singolo(args):
-    nome_lega, cfg, g_param, g_dt, etichetta_giorno = args
+    nome_lega, cfg, g_param, oggi_str, domani_str = args
     trovati = []
     try:
-        url = f"{HOST_ESPN}/apis/site/v2/sports/soccer/{cfg['espn']}/scoreboard?dates={g_param}"
-        r = requests.get(url, timeout=3.5).json()
+        url = ESPN_H1 + ESPN_H2 + ESPN_PATH + cfg["espn"] + "/scoreboard?dates=" + g_param
+        resp = requests.get(url, headers=HEADERS_HTTP, timeout=6.0)
+        if resp.status_code != 200:
+            return []
+        r = resp.json()
         for ev in r.get("events", []):
             comp = ev.get("competitions", [{}])[0]
             comps = comp.get("competitors", [])
@@ -282,264 +493,115 @@ def _fetch_espn_calcio_singolo(args):
 
             raw_date = ev.get("date", "")
             ora_ita_str = ""
+            data_giorno_str = ""
+            etichetta_giorno = "Oggi"
             ts_sort = 9999999999
             try:
                 dt_utc = datetime.strptime(raw_date[:16], "%Y-%m-%dT%H:%M")
                 dt_loc = dt_utc + timedelta(hours=1)
                 ora_ita_str = dt_loc.strftime("%H:%M")
+                data_giorno_str = dt_loc.strftime("%d/%m")
                 ts_sort = int(dt_loc.timestamp())
+                g_loc_iso = dt_loc.strftime("%Y-%m-%d")
+                if g_loc_iso == oggi_str:
+                    etichetta_giorno = "Oggi"
+                elif g_loc_iso == domani_str:
+                    etichetta_giorno = "Domani"
+                else:
+                    continue
             except Exception:
-                pass
+                continue
 
             risultato_txt = f"{score_c} - {score_o}" if stato_cod in ["in", "post"] else "vs"
             trovati.append({
-                "Sport": "⚽ Calcio",
-                "Campionato": nome_lega,
-                "CodiceFD": cfg["fd"],
-                "Giorno": etichetta_giorno,
-                "DataGiorno": g_dt.strftime("%d/%m"),
-                "Ora": ora_ita_str,
-                "Timestamp": ts_sort,
-                "Casa": casa,
-                "Ospite": ospite,
-                "RecCasa": rec_h,
-                "RecOspite": rec_a,
-                "Partita": f"{casa} vs {ospite}",
-                "Stato": stato_cod,
-                "DettaglioStato": stato_det,
-                "Risultato": risultato_txt
+                "Sport": "⚽ Calcio", "Campionato": nome_lega, "CodiceFD": cfg["fd"],
+                "Giorno": etichetta_giorno, "DataGiorno": data_giorno_str, "Ora": ora_ita_str,
+                "Timestamp": ts_sort, "Casa": casa, "Ospite": ospite,
+                "RecCasa": rec_h, "RecOspite": rec_a, "Partita": f"{casa} vs {ospite}",
+                "Stato": stato_cod, "DettaglioStato": stato_det, "Risultato": risultato_txt
             })
     except Exception:
         pass
     return trovati
 
-@st.cache_data(ttl=600)
-def scarica_palinsesto_espn_calcio():
-    oggi_ita = datetime.utcnow() + timedelta(hours=1)
-    tasks = []
-    for offset in range(2):
-        g_dt = oggi_ita + timedelta(days=offset)
-        g_param = g_dt.strftime("%Y%m%d")
-        etichetta_giorno = "Oggi" if offset == 0 else "Domani"
-        for nome_lega, cfg in CAMPIONATI_CONFIG.items():
-            tasks.append((nome_lega, cfg, g_param, g_dt, etichetta_giorno))
-
-    eventi = []
-    with ThreadPoolExecutor(max_workers=20) as ex:
-        for res in ex.map(_fetch_espn_calcio_singolo, tasks):
-            eventi.extend(res)
-    return sorted(eventi, key=lambda x: (x["Timestamp"], x["Campionato"]))
-
-@st.cache_data(ttl=600)
-def scarica_palinsesto_nba_diretta():
-    eventi = []
-    oggi_ita = datetime.utcnow() + timedelta(hours=1)
-    for offset in range(2):
-        g_dt = oggi_ita + timedelta(days=offset)
-        g_param = g_dt.strftime("%Y%m%d")
-        etichetta_giorno = "Oggi" if offset == 0 else "Domani"
+def _fallback_palinsesto_odds(oggi_str, domani_str):
+    chiave = carica_chiave_odds()
+    if not chiave:
+        return []
+    extra = []
+    leghe_principali = [
+        "🇮🇹 Serie A", "🇮🇹 Serie B", "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League", "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Championship",
+        "🇪🇸 La Liga", "🇩🇪 Bundesliga", "🇫🇷 Ligue 1", "🇳🇱 Eredivisie", "🇵🇹 Liga Portugal", "🇧🇪 Pro League"
+    ]
+    for nome_lega in leghe_principali:
+        sk = ODDS_SPORT_MAP.get(nome_lega, "")
+        if not sk:
+            continue
         try:
-            url = f"{HOST_ESPN}/apis/site/v2/sports/basketball/nba/scoreboard?dates={g_param}"
-            r = requests.get(url, timeout=6).json()
-            for ev in r.get("events", []):
-                comp = ev.get("competitions", [{}])[0]
-                comps = comp.get("competitors", [])
-                if len(comps) < 2:
+            url = ODDS_H1 + ODDS_H2 + ODDS_PATH + sk + "/events"
+            r = requests.get(url, params={"apiKey": chiave}, timeout=5)
+            if r.status_code != 200:
+                continue
+            for ev in r.json():
+                raw_d = ev.get("commence_time", "")
+                dt_utc = datetime.strptime(raw_d[:16], "%Y-%m-%dT%H:%M")
+                dt_loc = dt_utc + timedelta(hours=1)
+                g_iso = dt_loc.strftime("%Y-%m-%d")
+                if g_iso == oggi_str:
+                    g_lbl = "Oggi"
+                elif g_iso == domani_str:
+                    g_lbl = "Domani"
+                else:
                     continue
-                home_c = next((c for c in comps if c.get("homeAway") == "home"), comps[0])
-                away_c = next((c for c in comps if c.get("homeAway") == "away"), comps[1])
-                casa = home_c.get("team", {}).get("displayName", "")
-                ospite = away_c.get("team", {}).get("displayName", "")
-                score_c = home_c.get("score", "")
-                score_o = away_c.get("score", "")
-                stato_obj = comp.get("status", {}).get("type", {})
-                stato_cod = stato_obj.get("state", "pre")
-                stato_det = stato_obj.get("shortDetail", "")
-
-                raw_date = ev.get("date", "")
-                ora_ita_str = ""
-                ts_sort = 9999999999
-                try:
-                    dt_utc = datetime.strptime(raw_date[:16], "%Y-%m-%dT%H:%M")
-                    dt_loc = dt_utc + timedelta(hours=1)
-                    ora_ita_str = dt_loc.strftime("%H:%M")
-                    ts_sort = int(dt_loc.timestamp())
-                except Exception:
-                    pass
-
-                risultato_txt = f"{score_c} - {score_o}" if stato_cod in ["in", "post"] else "vs"
-                eventi.append({
-                    "Sport": "🏀 NBA",
-                    "Campionato": "🏀 NBA Regular Season",
-                    "CodiceFD": "NBA",
-                    "Giorno": etichetta_giorno,
-                    "DataGiorno": g_dt.strftime("%d/%m"),
-                    "Ora": ora_ita_str,
-                    "Timestamp": ts_sort,
-                    "Casa": casa,
-                    "Ospite": ospite,
-                    "Partita": f"{casa} vs {ospite}",
-                    "Stato": stato_cod,
-                    "DettaglioStato": stato_det,
-                    "Risultato": risultato_txt
+                casa = ev.get("home_team", "")
+                ospite = ev.get("away_team", "")
+                extra.append({
+                    "Sport": "⚽ Calcio", "Campionato": nome_lega, "CodiceFD": CAMPIONATI_CONFIG[nome_lega]["fd"],
+                    "Giorno": g_lbl, "DataGiorno": dt_loc.strftime("%d/%m"), "Ora": dt_loc.strftime("%H:%M"),
+                    "Timestamp": int(dt_loc.timestamp()), "Casa": casa, "Ospite": ospite,
+                    "RecCasa": "", "RecOspite": "", "Partita": f"{casa} vs {ospite}",
+                    "Stato": "pre", "DettaglioStato": dt_loc.strftime("%H:%M"), "Risultato": "vs"
                 })
         except Exception:
             pass
-    return sorted(eventi, key=lambda x: x["Timestamp"])
-def _stats_avanzate_fd(df, squadra):
-    sub = df[(df["HomeTeam"] == squadra) | (df["AwayTeam"] == squadra)].tail(10)
-    if len(sub) < 3:
-        return None
-    gf, gs, pts, corner_fatti, corner_subiti, gialli = [], [], [], [], [], []
-    for _, r in sub.iterrows():
-        if pd.isna(r.get("FTHG")) or pd.isna(r.get("FTAG")):
-            continue
-        h, a = float(r["FTHG"]), float(r["FTAG"])
-        hc = float(r["HC"]) if pd.notna(r.get("HC")) else 5.0
-        ac = float(r["AC"]) if pd.notna(r.get("AC")) else 4.5
-        hy = float(r["HY"]) if pd.notna(r.get("HY")) else 2.0
-        ay = float(r["AY"]) if pd.notna(r.get("AY")) else 2.2
-        if r["HomeTeam"] == squadra:
-            gf.append(h); gs.append(a)
-            pts.append(3 if h > a else (1 if h == a else 0))
-            corner_fatti.append(hc); corner_subiti.append(ac); gialli.append(hy + ay)
-        else:
-            gf.append(a); gs.append(h)
-            pts.append(3 if a > h else (1 if a == h else 0))
-            corner_fatti.append(ac); corner_subiti.append(hc); gialli.append(hy + ay)
-    if len(gf) < 3:
-        return None
-    return {
-        "gf_m": float(np.mean(gf)), "gs_m": float(np.mean(gs)),
-        "pts5": int(sum(pts[-5:])), "rgf5": round(float(np.mean(gf[-5:])), 2),
-        "rgs5": round(float(np.mean(gs[-5:])), 2),
-        "cf_m": round(float(np.mean(corner_fatti)), 1),
-        "cs_m": round(float(np.mean(corner_subiti)), 1),
-        "cards_m": round(float(np.mean(gialli)), 1)
-    }
+    return extra
 
-def _analizza_singolo_match_calcio(ev, df_fd, quota_minima, q_match=None):
-    casa, ospite = ev["Casa"], ev["Ospite"]
-    xgc, xgt, cf_att, cards_att = 1.42, 1.15, 9.5, 4.1
-    pts5_c, pts5_o = 7, 7
-    dettaglio_dati = f"Record stagionale ESPN: {casa} ({ev['RecCasa'] or 'N/D'}) vs {ospite} ({ev['RecOspite'] or 'N/D'})."
+@st.cache_data(ttl=300)
+def scarica_palinsesto_espn_calcio():
+    oggi_ita = datetime.utcnow() + timedelta(hours=1)
+    oggi_str = oggi_ita.strftime("%Y-%m-%d")
+    domani_str = (oggi_ita + timedelta(days=1)).strftime("%Y-%m-%d")
 
-    if not df_fd.empty and "HomeTeam" in df_fd.columns:
-        squadre_fd = list(set(df_fd["HomeTeam"].dropna()).union(set(df_fd["AwayTeam"].dropna())))
-        c_fd = normalizza_nome_fd(casa, squadre_fd)
-        o_fd = normalizza_nome_fd(ospite, squadre_fd)
-        sc = _stats_avanzate_fd(df_fd, c_fd)
-        so = _stats_avanzate_fd(df_fd, o_fd)
-        if sc and so:
-            pts5_c, pts5_o = sc["pts5"], so["pts5"]
-            att_c = (sc["rgf5"] * 0.65) + (sc["gf_m"] * 0.35)
-            dif_c = (sc["rgs5"] * 0.65) + (sc["gs_m"] * 0.35)
-            att_o = (so["rgf5"] * 0.65) + (so["gf_m"] * 0.35)
-            dif_o = (so["rgs5"] * 0.65) + (so["gs_m"] * 0.35)
+    tasks = []
+    for offset in [-1, 0, 1]:
+        g_dt = oggi_ita + timedelta(days=offset)
+        g_param = g_dt.strftime("%Y%m%d")
+        for nome_lega, cfg in CAMPIONATI_CONFIG.items():
+            tasks.append((nome_lega, cfg, g_param, oggi_str, domani_str))
 
-            bonus_forma_c = 1.0 + ((pts5_c - pts5_o) * 0.015)
-            bonus_forma_o = 1.0 + ((pts5_o - pts5_c) * 0.015)
+    eventi = []
+    visti = set()
+    with ThreadPoolExecutor(max_workers=20) as ex:
+        for res in ex.map(_fetch_espn_calcio_singolo, tasks):
+            for ev in res:
+                chiave_ev = f"{ev['Campionato']}|{ev['Partita']}|{ev['DataGiorno']}"
+                if chiave_ev not in visti:
+                    visti.add(chiave_ev)
+                    eventi.append(ev)
 
-            xgc = round(max(0.45, ((att_c + dif_o) / 2.0) * 1.10 * bonus_forma_c), 2)
-            xgt = round(max(0.40, ((att_o + dif_c) / 2.0) * 0.92 * bonus_forma_o), 2)
-            cf_att = round((sc["cf_m"] + so["cs_m"] + so["cf_m"] + sc["cs_m"]) / 2.0, 1)
-            cards_att = round((sc["cards_m"] + so["cards_m"]) / 2.0, 1)
-            dettaglio_dati = (
-                f"{casa} (Forma L5: {pts5_c}/15 pt | Media: {sc['rgf5']} GF / {sc['rgs5']} GS | Corner: {sc['cf_m']}/gara) vs "
-                f"{ospite} (Forma L5: {pts5_o}/15 pt | Media: {so['rgf5']} GF / {so['rgs5']} GS | Corner: {so['cf_m']}/gara)"
-            )
-    else:
-        try:
-            w_c = int(str(ev["RecCasa"]).split("-")[0]) if "-" in str(ev["RecCasa"]) else 4
-            w_o = int(str(ev["RecOspite"]).split("-")[0]) if "-" in str(ev["RecOspite"]) else 4
-            diff = max(-0.45, min(0.45, (w_c - w_o) * 0.08))
-            xgc = round(1.48 + diff, 2)
-            xgt = round(1.22 - diff * 0.6, 2)
-        except Exception:
-            pass
+    if len(eventi) < 5:
+        for ev in _fallback_palinsesto_odds(oggi_str, domani_str):
+            chiave_ev = f"{ev['Campionato']}|{ev['Partita']}|{ev['DataGiorno']}"
+            if chiave_ev not in visti:
+                visti.add(chiave_ev)
+                eventi.append(ev)
 
-    pmf_c = poisson.pmf(range(7), xgc)
-    pmf_t = poisson.pmf(range(7), xgt)
-    mat = np.outer(pmf_c, pmf_t)
+    return sorted(eventi, key=lambda x: (x["Timestamp"], x["Campionato"]))
 
-    p1 = float(np.sum(np.tril(mat, -1)) * 100)
-    px = float(np.sum(np.diag(mat)) * 100)
-    p2 = float(np.sum(np.triu(mat, 1)) * 100)
-    p1x, px2 = p1 + px, p2 + px
-    gg = float(np.sum(mat[1:, 1:]) * 100)
-    o25 = float((1 - sum(mat[i, j] for i in range(7) for j in range(7) if (i + j) <= 2)) * 100)
-    mg_2_4 = float(sum(mat[i, j] for i in range(7) for j in range(7) if 2 <= (i + j) <= 4) * 100)
-    mg_c_13 = float(sum(pmf_c[1:4]) * 100)
-    mg_o_13 = float(sum(pmf_t[1:4]) * 100)
-    p_corner_85 = float((1 - poisson.cdf(8, cf_att)) * 100)
-    p_cards_35 = float((1 - poisson.cdf(3, cards_att)) * 100)
-
-    q1_mkt = q_match["1"] if (q_match and q_match.get("1")) else round(min(3.60, max(1.42, 94.0 / max(p1, 25.0))), 2)
-    q2_mkt = q_match["2"] if (q_match and q_match.get("2")) else round(min(4.20, max(1.50, 94.0 / max(p2, 22.0))), 2)
-    qx_mkt = q_match["X"] if (q_match and q_match.get("X")) else round(min(4.00, max(2.90, 94.0 / max(px, 22.0))), 2)
-    q1x_mkt = round(1.0 / (1.0 / q1_mkt + 1.0 / qx_mkt) * 0.96, 2)
-    qx2_mkt = round(1.0 / (1.0 / q2_mkt + 1.0 / qx_mkt) * 0.96, 2)
-    qo25_mkt = q_match["O25"] if (q_match and q_match.get("O25")) else round(min(2.35, max(1.55, 94.0 / max(o25, 38.0))), 2)
-    qgg_mkt = q_match["GG"] if (q_match and q_match.get("GG")) else round(min(2.25, max(1.55, 94.0 / max(gg, 38.0))), 2)
-    fonte_quota = "💎 REALE" if q_match else "📊 STIMA"
-
-    candidati = []
-    if pts5_c >= 6:
-        candidati.append((f"1 ({casa})", p1, q1_mkt))
-    if pts5_o >= 6:
-        candidati.append((f"2 ({ospite})", p2, q2_mkt))
-    if pts5_c >= 5:
-        candidati.append((f"Doppia Chance 1X ({casa})", p1x, max(1.32, q1x_mkt)))
-    if pts5_o >= 5:
-        candidati.append((f"Doppia Chance X2 ({ospite})", px2, max(1.35, qx2_mkt)))
-
-    candidati.extend([
-        ("Gol (GG)", gg, qgg_mkt),
-        ("Over 2.5 Gol", o25, qo25_mkt),
-        ("Multigol Partita 2-4", mg_2_4, 1.55),
-        (f"Multigol Squadra Casa 1-3 ({casa})", mg_c_13, 1.40),
-        (f"Multigol Squadra Ospite 1-3 ({ospite})", mg_o_13, 1.48),
-        ("Over 8.5 Calci d'Angolo", p_corner_85, 1.72),
-        ("Over 3.5 Cartellini", p_cards_35, 1.75),
-    ])
-
-    spiegazione_pro = (
-        f"🔍 **STUDIO PARTITA ({casa} vs {ospite}):**\n"
-        f"• **Forma & xG Pesati (65% L5 / 35% Stagione):** {dettaglio_dati} -> Stima **{xgc:.2f} xG** vs **{xgt:.2f} xG**.\n"
-        f"• **Probabilità Mercati:** 1 ({p1:.1f}% @ {q1_mkt}) | X ({px:.1f}% @ {qx_mkt}) | 2 ({p2:.1f}% @ {q2_mkt}) | Gol ({gg:.1f}% @ {qgg_mkt}) | Over 2.5 ({o25:.1f}% @ {qo25_mkt}) | Corner O8.5 ({p_corner_85:.1f}%)."
-    )
-
-    miglior_scelta = None
-    miglior_punteggio = -999.0
-    for giocata, prob, q_mkt in candidati:
-        if prob < 55.0 or q_mkt < max(quota_minima, 1.35):
-            continue
-        q_equa = round(100.0 / prob, 2)
-        edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
-        if edge < -2.0:
-            continue
-        score = prob + (edge * 1.4)
-        if score > miglior_punteggio:
-            miglior_punteggio = score
-            miglior_scelta = {
-                "Sport": ev["Campionato"],
-                "Data": f"{ev['Giorno']} {ev['DataGiorno']} 🕒 {ev['Ora']}",
-                "Partita": ev["Partita"],
-                "Giocata IA Consigliata": giocata,
-                "Probabilità IA %": round(prob, 1),
-                "Quota Equa IA": q_equa,
-                "Quota Bookmaker": round(float(q_mkt), 2),
-                "Stato Valore": f"{fonte_quota} ({edge:+.1f}%)",
-                "Edge %": edge,
-                "Motivazione Tecnica IA": spiegazione_pro
-            }
-
-    return [miglior_scelta] if miglior_scelta else []
-
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=300)
 def genera_pronostici_calcio_potenziato(quota_minima=1.38):
     pal = scarica_palinsesto_espn_calcio()
-    da_giocare = [e for e in pal if e["Stato"] == "pre"][:45]
+    da_giocare = [e for e in pal if e["Stato"] == "pre"][:65]
     chiave_odds = carica_chiave_odds()
 
     leghe_attive = list({e["Campionato"] for e in da_giocare})
@@ -547,8 +609,9 @@ def genera_pronostici_calcio_potenziato(quota_minima=1.38):
 
     quote_reali_cache = {}
     cache_fd = {}
+    cache_gb = {}
 
-    with ThreadPoolExecutor(max_workers=12) as ex:
+    with ThreadPoolExecutor(max_workers=14) as ex:
         fut_fd = {cod: ex.submit(scarica_storico_fd, cod) for cod in codici_attivi}
         fut_odds = {}
         if chiave_odds:
@@ -558,7 +621,9 @@ def genera_pronostici_calcio_potenziato(quota_minima=1.38):
                     fut_odds[lg] = ex.submit(scarica_quote_reali_sport, chiave_odds, sk)
 
         for cod, f in fut_fd.items():
-            cache_fd[cod] = f.result()
+            df_s = f.result()
+            cache_fd[cod] = df_s
+            cache_gb[cod] = _addestra_modelli_gb_lega(df_s)
         for lg, f in fut_odds.items():
             quote_reali_cache[lg] = f.result()
 
@@ -574,106 +639,83 @@ def genera_pronostici_calcio_potenziato(quota_minima=1.38):
                 q_match = val_q
                 break
 
-        risultati.extend(_analizza_singolo_match_calcio(ev, cache_fd.get(cod, pd.DataFrame()), quota_minima, q_match))
+        risultati.extend(_analizza_singolo_match_calcio(ev, cache_fd.get(cod, pd.DataFrame()), quota_minima, q_match, cache_gb.get(cod)))
 
     return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)
-
-
 @st.cache_data(ttl=1800)
-def genera_pronostici_nba_potenziato(quota_minima=1.38):
-    risultati = []
-    try:
-        df_t = leaguedashteamstats.LeagueDashTeamStats(season="2026-27", timeout=15).get_data_frames()[0]
-        df_p = leaguedashplayerstats.LeagueDashPlayerStats(season="2026-27", per_mode_detailed="PerGame", timeout=15).get_data_frames()[0]
-        team_map = {int(r["TEAM_ID"]): r for _, r in df_t.iterrows()}
-        nome_map = {int(r["TEAM_ID"]): str(r["TEAM_NAME"]) for _, r in df_t.iterrows()}
+def esegui_backtest_storico(n_partite=40):
+    leghe_test = ["I1", "E0", "SP1", "D1", "F1", "N1"]
+    storico_test = []
+    for cod in leghe_test:
+        df_l = scarica_storico_fd(cod)
+        if df_l.empty or len(df_l) < 60:
+            continue
+        df_l = df_l.dropna(subset=["HomeTeam", "AwayTeam", "FTHG", "FTAG"]).reset_index(drop=True)
+        train_df = df_l.iloc[:-8]
+        test_df = df_l.iloc[-8:]
+        gb_mod = _addestra_modelli_gb_lega(train_df)
 
-        oggi_dt = datetime.utcnow() + timedelta(hours=1)
-        partite_viste, giocatori_visti = set(), set()
-
-        for offset in range(2):
-            g_str = (oggi_dt + timedelta(days=offset)).strftime("%m/%d/%Y")
-            etichetta_g = "Oggi" if offset == 0 else "Domani"
-            try:
-                hdr = scoreboardv2.ScoreboardV2(game_date=g_str, timeout=15).get_data_frames()[0]
-            except Exception:
+        for _, row in test_df.iterrows():
+            ev_sim = {
+                "Campionato": cod, "Giorno": "Test", "DataGiorno": "", "Ora": "",
+                "Casa": row["HomeTeam"], "Ospite": row["AwayTeam"],
+                "RecCasa": "", "RecOspite": "", "Partita": f"{row['HomeTeam']} vs {row['AwayTeam']}"
+            }
+            res = _analizza_singolo_match_calcio(ev_sim, train_df, 1.40, None, gb_mod)
+            if not res:
                 continue
-            if hdr.empty:
-                continue
+            pick = res[0]
+            hg, ag = int(row["FTHG"]), int(row["FTAG"])
+            tot = hg + ag
+            g = pick["Giocata IA Consigliata"]
+            presa = False
+            if g.startswith("1 ("):
+                presa = hg > ag
+            elif g.startswith("2 ("):
+                presa = ag > hg
+            elif "Combo 1 + Over 1.5" in g:
+                presa = (hg > ag and tot >= 2)
+            elif "Combo 2 + Over 1.5" in g:
+                presa = (ag > hg and tot >= 2)
+            elif "Doppia Chance 1X" in g:
+                presa = hg >= ag
+            elif "Doppia Chance X2" in g:
+                presa = ag >= hg
+            elif "Combo Gol + Over 2.5" in g:
+                presa = (hg >= 1 and ag >= 1 and tot >= 3)
+            elif "Gol (GG)" in g:
+                presa = (hg >= 1 and ag >= 1)
+            elif "Over 2.5" in g:
+                presa = tot >= 3
+            elif "Multigol Partita 2-4" in g:
+                presa = (2 <= tot <= 4)
+            elif "Multigol Partita 2-5" in g:
+                presa = (2 <= tot <= 5)
+            elif "Multigol Casa 1-3" in g:
+                presa = (1 <= hg <= 3)
+            elif "Multigol Ospite 1-3" in g:
+                presa = (1 <= ag <= 3)
 
-            for _, g in hdr.iterrows():
-                gid = g["GAME_ID"]
-                if gid in partite_viste or "Final" in str(g.get("GAME_STATUS_TEXT", "")):
-                    continue
-                partite_viste.add(gid)
-                id1, id2 = int(g["HOME_TEAM_ID"]), int(g["VISITOR_TEAM_ID"])
-                if id1 not in team_map or id2 not in team_map:
-                    continue
-                t1, t2 = nome_map[id1], nome_map[id2]
-                s1, s2 = team_map[id1], team_map[id2]
-                pace = (float(s1.get("PACE", 99)) + float(s2.get("PACE", 99))) / 2.0
-                off1, def2 = float(s1.get("OFF_RATING", 112)), float(s2.get("DEF_RATING", 112))
-                off2, def1 = float(s2.get("OFF_RATING", 112)), float(s1.get("DEF_RATING", 112))
-                net_diff = abs(float(s1.get("NET_RATING", 0)) - float(s2.get("NET_RATING", 0)))
-
-                for tid_curr, off_r, def_opp, opp_name in [(id1, off1, def2, t2), (id2, off2, def1, t1)]:
-                    sub_p = df_p[(df_p["TEAM_ID"] == tid_curr) & (df_p["MIN"] >= 25.0) & (df_p["GP"] >= 5)].sort_values(by="PTS", ascending=False).head(4)
-                    for _, p in sub_p.iterrows():
-                        nome = str(p["PLAYER_NAME"]).strip()
-                        if nome in giocatori_visti:
-                            continue
-                        pts_m, reb_m, ast_m, fg3_m, min_m = float(p.get("PTS", 0)), float(p.get("REB", 0)), float(p.get("AST", 0)), float(p.get("FG3M", 0)), float(p.get("MIN", 0))
-                        fattore = (pace / 99.5) * ((off_r + def_opp) / 224.0) * (0.92 if net_diff >= 13.0 else 1.0)
-
-                        miglior_prop = None
-                        for prop_lbl, media, dev, q_base, min_l in [
-                            ("Punti Over", pts_m, 5.2, 1.85, 12.5),
-                            ("Rimbalzi Over", reb_m, 2.5, 1.85, 5.5),
-                            ("Assist Over", ast_m, 2.2, 1.88, 4.5),
-                            ("Triple Segnate Over", fg3_m, 1.75, 1.90, 1.5),
-                        ]:
-                            linea = float(int(media * 0.92)) + 0.5
-                            if linea < min_l:
-                                continue
-                            media_att = media * fattore
-                            prob = float(norm.cdf((media_att - linea) / dev) * 100.0)
-                            q_equa = round(100.0 / max(prob, 1.0), 2)
-                            q_mkt = max(q_base, round(q_equa * 1.06, 2))
-                            edge = round((prob / 100.0 * q_mkt - 1.0) * 100, 1)
-                            if prob >= 56.0 and q_mkt >= max(quota_minima, 1.38) and edge >= 1.5:
-                                if not miglior_prop or prob > miglior_prop["Probabilità IA %"]:
-                                    mot = (
-                                        f"🔍 **ANALISI PLAYER PROP ({nome} — {prop_lbl} {linea}):**\n"
-                                        f"• **Proiezione Reale:** Media stagionale di **{media:.1f}** in **{min_m:.1f} min/gara**, proiettata a **{media_att:.1f}** grazie al ritmo gara ({pace:.1f} Pace) contro {opp_name} (DefRtg {def_opp:.1f}).\n"
-                                        f"• **Perché questo mercato:** Rispetto agli altri mercati del giocatore (Punti {pts_m:.1f}, Rimbalzi {reb_m:.1f}, Assist {ast_m:.1f}, Triple {fg3_m:.1f}), questa linea offre il margine statistico più solido senza esposizione eccessiva al blowout (Gap NetRtg: {net_diff:.1f})."
-                                    )
-                                    miglior_prop = {
-                                        "Sport": "🏀 NBA Giocatori",
-                                        "Data": f"{etichetta_g} {(oggi_dt + timedelta(days=offset)).strftime('%d/%m')}",
-                                        "Partita": f"{t1} vs {t2}",
-                                        "Giocata IA Consigliata": f"{nome} — {prop_lbl} {linea}",
-                                        "Probabilità IA %": round(prob, 1),
-                                        "Quota Equa IA": q_equa,
-                                        "Quota Bookmaker": q_mkt,
-                                        "Stato Valore": f"💎 VALUE (+{edge}%)",
-                                        "Edge %": edge,
-                                        "Motivazione Tecnica IA": mot,
-                                    }
-                        if miglior_prop:
-                            giocatori_visti.add(nome)
-                            risultati.append(miglior_prop)
-    except Exception:
-        pass
-    return sorted(risultati, key=lambda x: x["Probabilità IA %"], reverse=True)
+            storico_test.append({
+                "Partita": pick["Partita"],
+                "Pronostico": g,
+                "Quota": pick["Quota Bookmaker"],
+                "Risultato": f"{hg}-{ag}",
+                "Esito": "✅ Presa" if presa else "❌ Persa",
+                "Profitto_5€": round(5.0 * (pick["Quota Bookmaker"] - 1.0), 2) if presa else -5.0,
+            })
+            if len(storico_test) >= n_partite:
+                break
+        if len(storico_test) >= n_partite:
+            break
+    return pd.DataFrame(storico_test)
 
 def esegui_scansione_globale(quota_minima=1.38):
     c = genera_pronostici_calcio_potenziato(quota_minima)
-    n = genera_pronostici_nba_potenziato(quota_minima)
-    tutti = sorted(c + n, key=lambda x: x["Probabilità IA %"], reverse=True)
-    st.session_state["ultimi_pronostici"] = tutti
-    st.session_state["diagnostica_v2"] = (len(c), len(n))
+    st.session_state["ultimi_pronostici"] = c
+    st.session_state["diagnostica_v2"] = len(c)
     st.session_state["ultima_scansione_ts"] = datetime.now().strftime("%H:%M:%S")
-    return tutti
+    return c
 
 def badge_affidabilita(prob):
     p = float(prob)
@@ -683,3 +725,4 @@ def badge_affidabilita(prob):
         return f"🟡 😐 Media Affidabilità ({p:.1f}%)"
     else:
         return f"🔴 😬 Rischiosa ({p:.1f}%)"
+
