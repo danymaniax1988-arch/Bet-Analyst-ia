@@ -74,9 +74,12 @@ st.markdown("""
         font-size: 19px !important;
     }
 
-    .stApp small, .stCaption, [data-testid="stCaptionContainer"] p {
-        font-size: 13.5px !important;
-        color: #E2E8F0 !important;
+        .stApp small, .stCaption, [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p, [data-testid="stCaptionContainer"] span {
+        font-size: 14.5px !important;
+        color: #F8FAFC !important;
+        opacity: 1 !important;
+    }
+
     }
 
     header[data-testid="stHeader"] {

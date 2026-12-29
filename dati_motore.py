@@ -627,13 +627,16 @@ def _fetch_espn_calcio_singolo(args):
                 ora_ita_str = dt_loc.strftime("%H:%M")
                 data_giorno_str = dt_loc.strftime("%d/%m")
                 ts_sort = int(dt_loc.timestamp())
-                g_loc_iso = dt_loc.strftime("%Y-%m-%d")
-                if g_loc_iso == oggi_str:
+                ieri_str = (datetime.strptime(oggi_str, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+                if g_loc_iso == ieri_str:
+                    etichetta_giorno = "Ieri"
+                elif g_loc_iso == oggi_str:
                     etichetta_giorno = "Oggi"
                 elif g_loc_iso == domani_str:
                     etichetta_giorno = "Domani"
                 else:
                     continue
+
             except Exception:
                 continue
 

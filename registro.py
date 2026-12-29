@@ -1,236 +1,300 @@
 import streamlit as st
 import pandas as pd
+import json
 import os
-import requests
-from io import StringIO
 from datetime import datetime
+from dati_motore import scarica_palinsesto_espn_calcio
 
-FILE_REGISTRO = "registro_scommesse.csv"
-DOMINIO_FD = "https://football-data.co.uk"
-BASE_FD = DOMINIO_FD + "/mmz4281/2627/"
-CODICI_FD = ["I1", "I2", "E0", "E1", "E2", "E3", "SC0", "SP1", "SP2", "D1", "D2", "F1", "F2", "N1", "P1", "B1", "T1", "G1"]
+FILE_REGISTRO = "registro_giocate.json"
+FILE_VECCHIO_CSV = "registro_scommesse.csv"
 
+def _importa_da_csv_storico():
+    if not os.path.exists(FILE_VECCHIO_CSV):
+        return []
+    try:
+        df_old = pd.read_csv(FILE_VECCHIO_CSV)
+        importati = []
+        colonne = list(df_old.columns)
 
-def carica_registro():
+        for idx, r in df_old.iterrows():
+            esito_raw = str(r.get("Esito", "In Corso"))
+            if "Vint" in esito_raw or "✅" in esito_raw:
+                esito_clean = "✅ Vinta"
+            elif "Pers" in esito_raw or "❌" in esito_raw:
+                esito_clean = "❌ Persa"
+            else:
+                esito_clean = "⏳ In Corso"
+
+            quota_v = float(r.get("Quota", 2.0)) if pd.notna(r.get("Quota")) else 2.0
+            punt_v = float(r.get("Puntata", 5.0)) if pd.notna(r.get("Puntata")) else 5.0
+            prof_v = float(r.get("Profitto", 0.0)) if pd.notna(r.get("Profitto")) else 0.0
+
+            partite_val = ""
+            giocate_val = ""
+            for col in colonne:
+                cl = col.lower()
+                val_str = str(r[col]) if pd.notna(r[col]) else ""
+                if any(k in cl for k in ["partit", "match", "event"]):
+                    partite_val = val_str
+                elif any(k in cl for k in ["giocat", "pronostic", "dettagl", "scelt", "mercato", "scommess"]):
+                    giocate_val = val_str
+
+            if not giocate_val:
+                extra_cols = [str(r[c]) for c in colonne if c.lower() not in {"data", "ora", "tipo", "categoria", "quota", "puntata", "esito", "profitto"} and str(r[c]) != partite_val and pd.notna(r[c])]
+                giocate_val = " | ".join(extra_cols)
+
+            importati.append({
+                "ID": f"csv_{idx}_{int(datetime.now().timestamp())}",
+                "Data": str(r.get("Data", datetime.now().strftime("%d/%m/%Y"))),
+                "Ora": str(r.get("Ora", "")),
+                "Tipo": str(r.get("Tipo", r.get("Categoria", "🎟️ Schedina IA"))),
+                "Partite": partite_val,
+                "Giocate": giocate_val,
+                "Quota": round(quota_v, 2),
+                "Puntata": round(punt_v, 2),
+                "Esito": esito_clean,
+                "Profitto": round(prof_v, 2),
+            })
+        return importati
+    except Exception:
+        return []
+
+def _carica_dati_registro():
+    if "registro_mem" in st.session_state and st.session_state["registro_mem"]:
+        return st.session_state["registro_mem"]
     if os.path.exists(FILE_REGISTRO):
         try:
-            return pd.read_csv(FILE_REGISTRO)
+            with open(FILE_REGISTRO, "r", encoding="utf-8") as f:
+                dati = json.load(f)
+                st.session_state["registro_mem"] = dati
+                return dati
         except Exception:
             pass
-    return pd.DataFrame(columns=["Data", "Sport", "Partita", "Giocata", "Quota", "Puntata (€)", "Esito", "Profitto (€)"])
+    dati_csv = _importa_da_csv_storico()
+    if dati_csv:
+        _salva_dati_registro(dati_csv)
+        return dati_csv
+    return []
 
+def _salva_dati_registro(lista):
+    st.session_state["registro_mem"] = lista
+    try:
+        with open(FILE_REGISTRO, "w", encoding="utf-8") as f:
+            json.dump(lista, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
-def salva_registro(df):
-    df.to_csv(FILE_REGISTRO, index=False)
+def aggiungi_da_autopilot(tipo_schedina, partite_str, giocate_str, quota_tot, puntata):
+    dati = _carica_dati_registro()
+    oggi_lbl = datetime.now().strftime("%d/%m/%Y")
+    for item in dati:
+        if (
+            item.get("Data") == oggi_lbl
+            and item.get("Tipo") == tipo_schedina
+            and item.get("Partite") == partite_str
+        ):
+            return False
 
-
-def svuota_registro():
-    df_vuoto = pd.DataFrame(columns=["Data", "Sport", "Partita", "Giocata", "Quota", "Puntata (€)", "Esito", "Profitto (€)"])
-    salva_registro(df_vuoto)
-    if os.path.exists("storico_giocate.csv"):
-        try:
-            os.remove("storico_giocate.csv")
-        except Exception:
-            pass
-
-
-def aggiungi_da_autopilot(sport, partita, giocata, quota, puntata=5.0):
-    df = carica_registro()
-    oggi = datetime.now().strftime("%Y-%m-%d")
-    duplicato = df[(df["Data"] == oggi) & (df["Partita"] == partita) & (df["Giocata"] == giocata)]
-    if not duplicato.empty:
-        return False
-    nuova_riga = pd.DataFrame([{
-        "Data": oggi,
-        "Sport": sport,
-        "Partita": partita,
-        "Giocata": giocata,
-        "Quota": float(quota),
-        "Puntata (€)": float(puntata),
-        "Esito": "In Attesa",
-        "Profitto (€)": 0.0
-    }])
-    df = pd.concat([df, nuova_riga], ignore_index=True)
-    salva_registro(df)
+    nuovo = {
+        "ID": f"{int(datetime.now().timestamp())}_{len(dati)}",
+        "Data": oggi_lbl,
+        "Ora": datetime.now().strftime("%H:%M"),
+        "Tipo": tipo_schedina,
+        "Partite": partite_str,
+        "Giocate": giocate_str,
+        "Quota": round(float(quota_tot), 2),
+        "Puntata": round(float(puntata), 2),
+        "Esito": "⏳ In Corso",
+        "Profitto": 0.0,
+    }
+    dati.insert(0, nuovo)
+    _salva_dati_registro(dati)
     return True
 
+def _valuta_esito_singolo(giocata_txt, casa_ref, hg, ag):
+    tot = hg + ag
+    g = giocata_txt.strip()
+    c_low = casa_ref.strip().lower()
 
-def classifica_mercato(row):
-    s = str(row["Sport"])
-    g = str(row["Giocata"])
-    if "Poker Over" in s:
-        return "🔥 Poker Over 2.5"
-    if "Bomba" in s:
-        return "💣 Bomba delle X"
-    if "Cluster" in s:
-        return "🎯 Cluster Risultati"
-    if "1° Tempo" in s or "1T" in g:
-        return "⚡ Over 0.5 1° Tempo"
-    if "Sotto-Quota" in s:
-        return "💎 Sotto-Quota IA"
-    if "Combo" in g:
-        return "⚽ Calcio Combo"
-    if "Multigol" in g:
-        return "⚽ Calcio Multigol"
-    if "Doppia Chance" in g:
-        return "⚽ Calcio Doppia Chance"
-    if "Over" in g or "Gol" in g:
-        return "⚽ Calcio Over / Gol"
-    return "⚽ Calcio 1X2"
-def verifica_esiti_automatici(df):
+    if g.startswith("1 (") or g == "1":
+        return hg > ag
+    if g.startswith("2 (") or g == "2":
+        return ag > hg
+    if "Pareggio" in g or g == "X":
+        return hg == ag
+    if "Combo 1 + Over 1.5" in g:
+        return hg > ag and tot >= 2
+    if "Combo 2 + Over 1.5" in g:
+        return ag > hg and tot >= 2
+    if "Doppia Chance 1X" in g or "1X" in g:
+        return hg >= ag
+    if "Doppia Chance X2" in g or "X2" in g:
+        return ag >= hg
+    if "Combo Gol + Over 2.5" in g:
+        return hg >= 1 and ag >= 1 and tot >= 3
+    if "Gol (GG)" in g or g == "GG":
+        return hg >= 1 and ag >= 1
+    if "Over 2.5" in g:
+        return tot >= 3
+    if "Under 2.5" in g:
+        return tot <= 2
+    if "Multigol Partita 2-4" in g or "2-4" in g:
+        return 2 <= tot <= 4
+    if "Multigol Partita 2-5" in g or "2-5" in g:
+        return 2 <= tot <= 5
+    if c_low and c_low in g.lower() and "O2.5" in g:
+        return tot >= 3
+    return None
+
+def _aggiorna_esiti_automatici():
+    dati = _carica_dati_registro()
+    if not dati:
+        return 0
+
+    scarica_palinsesto_espn_calcio.clear()
+    pal = scarica_palinsesto_espn_calcio()
+    finiti = [e for e in pal if e.get("Stato") == "post" and "-" in str(e.get("Risultato", ""))]
+    if not finiti:
+        return 0
+
     aggiornati = 0
-    in_attesa = df[df["Esito"] == "In Attesa"]
-    if in_attesa.empty:
-        return df, 0
+    for item in dati:
+        if item.get("Esito") != "⏳ In Corso":
+            continue
 
-    storico_calcio = pd.DataFrame()
-    for cod in CODICI_FD:
-        try:
-            r = requests.get(BASE_FD + cod + ".csv", timeout=6)
-            if r.status_code != 200:
-                r = requests.get(BASE_FD.replace("2627", "2526") + cod + ".csv", timeout=6)
-            if r.status_code == 200:
-                storico_calcio = pd.concat([storico_calcio, pd.read_csv(StringIO(r.text))], ignore_index=True)
-        except Exception:
-            pass
+        lista_p = [p.strip() for p in item.get("Partite", "").split("+") if p.strip()]
+        lista_g = [g.strip() for g in item.get("Giocate", "").split("|") if g.strip()]
+        if not lista_p:
+            continue
 
-    if storico_calcio.empty:
-        return df, 0
+        esiti_legs = []
+        for idx_p, p_nome in enumerate(lista_p):
+            g_corrente = lista_g[idx_p] if idx_p < len(lista_g) else (lista_g[0] if lista_g else "")
+            if ":" in g_corrente:
+                g_corrente = g_corrente.split(":", 1)[1].strip()
 
-    for idx, row in in_attesa.iterrows():
-        partita = str(row["Partita"])
-        giocata = str(row["Giocata"])
+            trovato_ev = None
+            p_low = p_nome.lower()
+            for ev in finiti:
+                c_ev = ev["Casa"].lower()
+                o_ev = ev["Ospite"].lower()
+                if (c_ev[:5] in p_low and o_ev[:5] in p_low) or ev["Partita"].lower() == p_low:
+                    trovato_ev = ev
+                    break
 
-        if " vs " in partita and "+" not in partita:
-            cn, tn = [x.strip() for x in partita.split(" vs ", 1)]
-            m = storico_calcio[(storico_calcio["HomeTeam"] == cn) & (storico_calcio["AwayTeam"] == tn)].tail(1)
-            if not m.empty and pd.notna(m.iloc[0].get("FTHG")) and pd.notna(m.iloc[0].get("FTAG")):
-                hg, ag = int(m.iloc[0]["FTHG"]), int(m.iloc[0]["FTAG"])
-                tot = hg + ag
-                vinta = None
-                if giocata.startswith("1 ("):
-                    vinta = hg > ag
-                elif giocata.startswith("2 ("):
-                    vinta = ag > hg
-                elif "Combo 1 + Over 1.5" in giocata:
-                    vinta = (hg > ag and tot >= 2)
-                elif "Doppia Chance 1X" in giocata:
-                    vinta = hg >= ag
-                elif "Doppia Chance X2" in giocata:
-                    vinta = ag >= hg
-                elif "Combo Gol + Over 2.5" in giocata:
-                    vinta = (hg >= 1 and ag >= 1 and tot >= 3)
-                elif "Gol (GG)" in giocata:
-                    vinta = (hg >= 1 and ag >= 1)
-                elif "Over 2.5" in giocata:
-                    vinta = tot >= 3
-                elif "Multigol Partita 2-4" in giocata:
-                    vinta = (2 <= tot <= 4)
-                elif "Multigol Partita 2-5" in giocata:
-                    vinta = (2 <= tot <= 5)
-                elif "Multigol Casa 1-3" in giocata:
-                    vinta = (1 <= hg <= 3)
-                elif "Multigol Ospite 1-3" in giocata:
-                    vinta = (1 <= ag <= 3)
+            if not trovato_ev:
+                esiti_legs.append(None)
+                continue
 
-                if vinta is not None:
-                    df.at[idx, "Esito"] = "Vinta" if vinta else "Persa"
-                    df.at[idx, "Profitto (€)"] = round(row["Puntata (€)"] * (row["Quota"] - 1.0), 2) if vinta else -round(row["Puntata (€)"], 2)
-                    aggiornati += 1
+            try:
+                parti_ris = trovato_ev["Risultato"].split("-")
+                hg = int(parti_ris[0].strip())
+                ag = int(parti_ris[1].strip())
+                val = _valuta_esito_singolo(g_corrente, trovato_ev["Casa"], hg, ag)
+                esiti_legs.append(val)
+            except Exception:
+                esiti_legs.append(None)
+
+        if any(x is False for x in esiti_legs):
+            item["Esito"] = "❌ Persa"
+            item["Profitto"] = round(-float(item["Puntata"]), 2)
+            aggiornati += 1
+        elif len(esiti_legs) == len(lista_p) and all(x is True for x in esiti_legs):
+            item["Esito"] = "✅ Vinta"
+            item["Profitto"] = round(float(item["Puntata"]) * (float(item["Quota"]) - 1.0), 2)
+            aggiornati += 1
 
     if aggiornati > 0:
-        salva_registro(df)
-    return df, aggiornati
-
+        _salva_dati_registro(dati)
+    return aggiornati
 
 def mostra_registro():
-    st.subheader("📊 REGISTRO STORICO, ROI & RESA PER MERCATO")
-    df = carica_registro()
+    st.subheader("📊 REGISTRO GIOCATE & MONITORAGGIO RENDIMENTO")
+    st.caption("Traccia le schedine salvate dal generatore, referta automaticamente gli esiti di ieri/oggi e salva il backup sul tuo dispositivo.")
 
-    col_top1, col_top2 = st.columns([3, 1])
-    if col_top1.button("🔄 Verifica Risultati Automaticamente (19 Leghe Europee)", type="primary", use_container_width=True):
-        with st.spinner("Controllo referti ufficiali..."):
-            df, n_agg = verifica_esiti_automatici(df)
+    dati = _carica_dati_registro()
+
+    c_top1, c_top2 = st.columns([2, 1])
+    if c_top1.button("🔄 Controlla & Referta Esiti (Ieri + Oggi)", type="primary", use_container_width=True):
+        with st.spinner("Controllo risultati ufficiali di ieri e oggi su ESPN..."):
+            n_agg = _aggiorna_esiti_automatici()
         if n_agg > 0:
-            st.success(f"✅ Aggiornati **{n_agg}** referti ufficiali!")
-        else:
-            st.info("Nessun nuovo referto concluso trovato al momento.")
-
-    with col_top2.popover("🗑️ Svuota Registro", use_container_width=True):
-        st.warning("Sei sicuro di voler eliminare tutte le giocate salvate?")
-        if st.button("✅ Sì, cancella tutto", type="primary", use_container_width=True, key="btn_conferma_reset_reg"):
-            svuota_registro()
-            st.toast("🗑️ Registro svuotato con successo!", icon="✅")
+            st.success(f"✅ Refertate automaticamente **{n_agg}** schedine!")
             st.rerun()
+        else:
+            st.info("Nessuna nuova partita conclusa trovata per chiudere le bollette ancora in corso.")
 
-    if df.empty:
-        st.info("Il Registro è vuoto. Salva i tuoi pronostici dai **5 Modelli IA** per monitorare il rendimento reale!")
+    if dati:
+        json_backup = json.dumps(dati, ensure_ascii=False, indent=2)
+        c_top2.download_button(
+            label="📥 Scarica Backup Registro",
+            data=json_backup,
+            file_name=f"backup_registro_{datetime.now().strftime('%Y%m%d')}.json",
+            mime="application/json",
+            use_container_width=True
+        )
+
+    with st.expander("📤 Ripristina Registro da file di Backup (.json)"):
+        file_up = st.file_uploader("Carica il tuo file backup_registro.json:", type=["json"], key="up_reg_json")
+        if file_up is not None:
+            try:
+                dati_rip = json.load(file_up)
+                if isinstance(dati_rip, list):
+                    _salva_dati_registro(dati_rip)
+                    st.success(f"✅ Ripristinate **{len(dati_rip)}** schedine nel Registro!")
+                    st.rerun()
+            except Exception as e:
+                st.error(f"File non valido: {e}")
+
+    if not dati:
+        st.info("Il Registro è vuoto. Vai su **🎟️ Schedine Mirate IA**, clicca su **💾 Salva nel Registro** sotto le 4 schedine di oggi e poi usa **📥 Scarica Backup** per tenerlo sempre al sicuro!")
         return
 
-    validi = df[df["Esito"].isin(["Vinta", "Persa"])]
-    vinte = df[df["Esito"] == "Vinta"]
-    rimborsate = df[df["Esito"] == "Rimborsata"]
+    df = pd.DataFrame(dati)
+    tot_g = len(df)
+    vinte = len(df[df["Esito"] == "✅ Vinta"])
+    perse = len(df[df["Esito"] == "❌ Persa"])
+    in_corso = len(df[df["Esito"] == "⏳ In Corso"])
+    chiuse = vinte + perse
+    win_rate = (vinte / chiuse * 100.0) if chiuse > 0 else 0.0
+    profitto_tot = float(df["Profitto"].sum())
 
-    win_rate = (len(vinte) / len(validi) * 100) if len(validi) > 0 else 0.0
-    tot_puntato = validi["Puntata (€)"].sum()
-    profitto_netto = validi["Profitto (€)"].sum()
-    roi = (profitto_netto / tot_puntato * 100) if tot_puntato > 0 else 0.0
-    quota_media_vinta = vinte["Quota"].mean() if len(vinte) > 0 else 0.0
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Schedine Totali", f"{tot_g}")
+    k2.metric("✅ Vinte", f"{vinte}")
+    k3.metric("❌ Perse", f"{perse}")
+    k4.metric("🎯 Win Rate", f"{win_rate:.1f}%", f"{in_corso} in corso")
+    k5.metric("💰 Bilancio Netto", f"{profitto_tot:+.2f} €")
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Affidabilità Reale", f"{win_rate:.1f}%", f"{len(vinte)} V / {len(validi)-len(vinte)} P ({len(rimborsate)} Rimborsi)")
-    m2.metric("ROI % Reale", f"{roi:+.1f}%", f"{profitto_netto:+.2f} € netti")
-    m3.metric("Quota Media Presa", f"{quota_media_vinta:.2f}")
-    m4.metric("In Attesa Referto", f"{len(df[df['Esito'] == 'In Attesa'])}")
+    st.markdown("---")
+    st.markdown("### 📋 Storico Bollette Salvate")
 
-    if not validi.empty:
-        st.markdown("### 📈 Analisi Resa per Tipologia di Giocata")
-        validi_copy = validi.copy()
-        validi_copy["Categoria"] = validi_copy.apply(classifica_mercato, axis=1)
-        riepilogo_cat = []
-        for cat, grp in validi_copy.groupby("Categoria"):
-            v_cat = len(grp[grp["Esito"] == "Vinta"])
-            tot_cat = len(grp)
-            p_cat = grp["Profitto (€)"].sum()
-            st_cat = grp["Puntata (€)"].sum()
-            riepilogo_cat.append({
-                "Tipologia": cat,
-                "Giocate Valide": tot_cat,
-                "Vinte": v_cat,
-                "% Successo": round(v_cat / tot_cat * 100, 1),
-                "Quota Media": round(grp["Quota"].mean(), 2),
-                "ROI %": round(p_cat / st_cat * 100, 1) if st_cat > 0 else 0.0,
-                "Bilancio (€)": round(p_cat, 2)
-            })
-        df_cat = pd.DataFrame(riepilogo_cat).sort_values(by="% Successo", ascending=False)
-        st.dataframe(df_cat, use_container_width=True, hide_index=True)
+    for idx, item in enumerate(dati):
+        with st.container(border=True):
+            col_a, col_b, col_c = st.columns([3, 1.3, 1.2])
+            with col_a:
+                st.markdown(f"### {item['Tipo']} — *{item['Data']} ({item.get('Ora', '')})*")
+                st.markdown(f"⚽ **Match:** {item['Partite']}")
+                st.markdown(f"🎯 **Pronostici:** <span style='color:#FDE047; font-weight:bold;'>{item['Giocate']}</span>", unsafe_allow_html=True)
+            with col_b:
+                st.markdown(f"Quota: **~{item['Quota']:.2f}**\n\nPuntata: **{item['Puntata']:.2f} €**")
+            with col_c:
+                esito_att = item["Esito"]
+                prof_att = float(item["Profitto"])
+                st.markdown(f"**{esito_att}**\n\nEsito €: **{prof_att:+.2f} €**")
 
-    st.markdown("### 📋 Elenco Completo Pronostici Registrati")
-    edited_df = st.data_editor(
-        df,
-        use_container_width=True,
-        num_rows="dynamic",
-        column_config={
-            "Esito": st.column_config.SelectboxColumn("Esito", options=["In Attesa", "Vinta", "Persa", "Rimborsata"])
-        }
-    )
-    c_salva, c_csv = st.columns(2)
-    if c_salva.button("💾 Salva Modifiche Manuali", use_container_width=True):
-        for i, r in edited_df.iterrows():
-            if r["Esito"] == "Vinta":
-                edited_df.at[i, "Profitto (€)"] = round(r["Puntata (€)"] * (r["Quota"] - 1.0), 2)
-            elif r["Esito"] == "Persa":
-                edited_df.at[i, "Profitto (€)"] = -round(r["Puntata (€)"], 2)
-            else:
-                edited_df.at[i, "Profitto (€)"] = 0.0
-        salva_registro(edited_df)
-        st.success("✅ Modifiche salvate!")
-        st.rerun()
-
-    c_csv.download_button(
-        "📥 Scarica Report Completo (CSV)",
-        data=df.to_csv(index=False).encode("utf-8"),
-        file_name=f"report_bet_analyst_{datetime.now().strftime('%Y%m%d')}.csv",
-        mime="text/csv",
-        use_container_width=True
-    )
+                b1, b2, b3 = st.columns(3)
+                if b1.button("✅", key=f"win_{item['ID']}_{idx}", help="Segna come Vinta"):
+                    dati[idx]["Esito"] = "✅ Vinta"
+                    dati[idx]["Profitto"] = round(float(item["Puntata"]) * (float(item["Quota"]) - 1.0), 2)
+                    _salva_dati_registro(dati)
+                    st.rerun()
+                if b2.button("❌", key=f"loss_{item['ID']}_{idx}", help="Segna come Persa"):
+                    dati[idx]["Esito"] = "❌ Persa"
+                    dati[idx]["Profitto"] = round(-float(item["Puntata"]), 2)
+                    _salva_dati_registro(dati)
+                    st.rerun()
+                if b3.button("🗑️", key=f"del_{item['ID']}_{idx}", help="Elimina dal Registro"):
+                    dati.pop(idx)
+                    _salva_dati_registro(dati)
+                    st.rerun()
